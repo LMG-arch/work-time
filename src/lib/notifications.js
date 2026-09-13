@@ -20,13 +20,15 @@
 import { isCapacitorPlatform, dateToStr, getTodayStr, showToast } from '../utils.js';
 import { isReminderConfirmed } from '../reminders/reminders.js';
 
-// 生成不重复的通知 ID（Java int 范围：-2147483648 ~ 2147483647）
+// 生成通知 ID（Java int 范围：0 < id < 2147483647）
+// ⚠️ v3.17.44 修复：旧实现 = 秒级 base + 递增计数 + rand(0..999)，计数与随机数可互相抵消
+// → 批量调度 56 条时实测出现**重复 ID**（mock 回归 uniq=false），重复 ID 会让后一条覆盖前一条，
+// 表现为「部分提醒静默不响」。现改为「秒级 base + 自增序号」，同一秒内序号唯一、跨秒 base 递增 → 必然唯一。
 let _notifIdCounter = 0;
 export function generateNotifId() {
-  _notifIdCounter = (_notifIdCounter + 1) % 1000000;
-  const rand = crypto.getRandomValues(new Uint32Array(1))[0] % 1000;
-  const raw = Math.floor(Date.now() / 1000) % 1000000 * 1000 + _notifIdCounter + rand;
-  const id = raw % 2147483647;
+  _notifIdCounter = (_notifIdCounter + 1) % 1000;
+  const base = (Math.floor(Date.now() / 1000) % 2000000) * 1000; // ≤ 1999999000，base+999 仍在 int 范围内
+  const id = (base + _notifIdCounter) % 2147483647;
   return id > 0 ? id : id + 2147483647;
 }
 
@@ -105,6 +107,18 @@ function safeSchedule(LocalNotifications, notifications, label) {
       }
     }
     console.log(`[Notifications] ${label}: scheduled ${toSchedule.length}, dropped ${dropped} (budget ${available}/${MAX_TOTAL_ALARMS})`);
+    // v3.17.44：落一份调度结果到内存，供「诊断通知问题」远程定位（真机上看不到 console）
+    try {
+      window.__notifLastSchedule = window.__notifLastSchedule || {};
+      window.__notifLastSchedule[label] = {
+        at: new Date().toLocaleString(),
+        total: notifications.length,
+        scheduled: toSchedule.length,
+        dropped,
+        budget: available,
+        pendingAtRun: MAX_TOTAL_ALARMS - available
+      };
+    } catch (e) { /* ignore */ }
   };
   // 串行执行；无论前一次成功或失败都继续，避免锁被 rejected 卡死
   _safeScheduleLock = _safeScheduleLock.then(run, run);
@@ -245,80 +259,103 @@ export async function sendTestNotification() {
 }
 
 // 诊断通知状态
+// 诊断通知状态（v3.17.44：扩充为可远程定位的自检报告——真机上看不到 console，
+// 用户只需把弹窗内容复制给开发者即可定位：版本 / 权限 / 渠道 / 待发数量 / 最近调度）
 export async function diagnoseNotifications() {
   const isCapacitor = isCapacitorPlatform();
-  const results = [];
+  const r = [];
+  r.push('===== 上班日历 · 通知自检 =====');
 
-  if (isCapacitor) {
-    const { LocalNotifications } = window.Capacitor.Plugins;
+  const Plugins = (window.Capacitor && window.Capacitor.Plugins) || {};
 
-    // 1. 检查插件是否加载
-    if (!LocalNotifications) {
-      results.push('❌ LocalNotifications 插件未加载');
-      results.push('   解决: 运行 npx cap sync android');
+  // 0. 版本（避免拿旧版日志误判）
+  try {
+    if (Plugins.App && Plugins.App.getInfo) {
+      const info = await Plugins.App.getInfo();
+      r.push('版本: ' + (info.version || '?') + ' (versionCode ' + (info.build || '?') + ')');
     } else {
-      results.push('✅ LocalNotifications 插件已加载');
+      r.push('版本: 未知（App 插件不可用）');
+    }
+  } catch (e) { r.push('版本: 读取失败 ' + e.message); }
 
-      // 2. 检查通知权限
+  r.push('环境: ' + (isCapacitor ? 'Android (Capacitor)' : 'Web/Electron'));
+  r.push('精确闹钟模式(本会话): ' + (_exactModeResolved ? (_exactModeValue ? '✅ 精确 exact' : '⚠️ 非精确 inexact → Doze 会延迟/攒批') : '未探测（本会话尚未成功调度）'));
+  const rems = window.allReminders || [];
+  r.push('提醒数据: ' + rems.length + ' 条（启用 ' + rems.filter(x => x && x.enabled).length + ' 条）');
+  r.push('待办提醒: ' + (window.allTodos || []).filter(t => t && t.remind && !t.done).length + ' 条');
+
+  if (!isCapacitor) {
+    r.push('ℹ️ 非 Android 环境，仅检查内存状态');
+  } else {
+    const { LocalNotifications } = Plugins;
+    if (!LocalNotifications) {
+      r.push('❌ LocalNotifications 插件未加载 → 运行 npx cap sync android 后重装');
+    } else {
+      r.push('✅ LocalNotifications 插件已加载');
+
+      // 1. 通知权限
       try {
         const perm = await LocalNotifications.checkPermissions();
-        if (perm.display === 'granted') {
-          results.push('✅ 通知权限已授予');
-        } else {
-          results.push('❌ 通知权限未授予');
-          results.push('   解决: 在系统设置中开启通知权限');
-        }
-      } catch (e) {
-        results.push('❌ 检查通知权限失败: ' + e.message);
-      }
+        r.push((perm.display === 'granted' ? '✅' : '❌') + ' 通知权限: ' + perm.display +
+          (perm.display === 'granted' ? '' : ' → 系统设置→应用→上班日历→通知，开启后重启 App'));
+      } catch (e) { r.push('❌ 检查通知权限失败: ' + e.message); }
 
-      // 3. 检查精确闹钟权限
+      // 2. 精确闹钟权限（未授予时只能走 inexact，Doze 下会「到点不响」）
       try {
         if (LocalNotifications.checkExactNotificationSetting) {
-          const exactPerm = await LocalNotifications.checkExactNotificationSetting();
-          if (exactPerm && exactPerm.exact_alarm === 'granted') {
-            results.push('✅ 精确闹钟权限已授予');
-          } else {
-            results.push('❌ 精确闹钟权限未授予');
-            results.push('   解决: 在设置中开启"精确闹钟"权限');
-            results.push('   路径: 设置 → 应用 → 上班日历 → 精确闹钟');
-          }
+          const p = await LocalNotifications.checkExactNotificationSetting();
+          const st = p && p.exact_alarm;
+          r.push((st === 'granted' ? '✅' : '❌') + ' 精确闹钟权限: ' + st +
+            (st === 'granted' ? '' : ' → 系统设置→应用→上班日历→闹钟和提醒(Alarms & reminders)，开启后重启 App'));
+        } else {
+          r.push('⚠️ 插件无 checkExactNotificationSetting（插件版本过旧）');
         }
-      } catch (e) {
-        results.push('❌ 检查精确闹钟权限失败: ' + e.message);
-      }
+      } catch (e) { r.push('❌ 检查精确闹钟权限失败: ' + e.message); }
 
-      // 4. 检查通知渠道
+      // 3. 通知渠道（渠道一旦创建，其重要度/声音不可由代码修改；被系统或用户降级会静音）
       try {
-        const channels = await LocalNotifications.listChannels();
-        if (channels && channels.channels) {
-          const clockinChannel = channels.channels.find(ch => ch.id === 'clockin-reminders');
-          if (clockinChannel) {
-            results.push('✅ 通知渠道已创建');
-          } else {
-            results.push('⚠️ 通知渠道未创建，将在下次调度时创建');
-          }
+        const ch = await LocalNotifications.listChannels();
+        const list = (ch && ch.channels) || [];
+        const mine = list.filter(c => /clockin|todo/.test(c.id));
+        if (mine.length === 0) {
+          r.push('⚠️ 无打卡/待办通知渠道（尚未成功调度过）');
+        } else {
+          mine.forEach(c => r.push('  渠道 ' + c.id + ': importance=' + c.importance + ' sound=' + (c.sound || 'null')));
+          r.push('   ↑ importance 应=5、sound 应=default；被降为 2 或 sound=null 则不响/不弹');
         }
-      } catch (e) {
-        results.push('⚠️ 检查通知渠道失败: ' + e.message);
-      }
+      } catch (e) { r.push('⚠️ 检查通知渠道失败: ' + e.message); }
 
-      // 5. 检查待发送的通知
+      // 4. 待发送通知数量（= 系统里真实挂着的闹钟数，为 0 就说明没排上）
       try {
         const pending = await LocalNotifications.getPending();
-        if (pending && pending.notifications) {
-          results.push(`📋 待发送通知数量: ${pending.notifications.length}`);
+        const ns = (pending && pending.notifications) || [];
+        const byKind = {};
+        ns.forEach(n => { const k = (n.extra && n.extra.kind) || 'legacy'; byKind[k] = (byKind[k] || 0) + 1; });
+        r.push('📋 待发送通知: ' + ns.length + ' 条' +
+          (ns.length ? '（' + Object.keys(byKind).map(k => k + ':' + byKind[k]).join(' / ') + '）' : ''));
+        if (ns.length === 0) {
+          r.push('   ↑ 为 0 = 系统里没有任何待发闹钟。打开 App 保持前台 10 秒会自动重排 14 天；');
+          r.push('     仍为 0 请把本报告原样发我。');
         }
-      } catch (e) {
-        results.push('⚠️ 检查待发送通知失败: ' + e.message);
-      }
+      } catch (e) { r.push('⚠️ 检查待发送通知失败: ' + e.message); }
     }
-  } else {
-    results.push('ℹ️ 当前不是 Android 环境');
   }
 
-  // 显示诊断结果
-  alert('通知诊断结果:\n\n' + results.join('\n'));
+  // 5. 最近一次调度结果（safeSchedule 落下的记录）
+  try {
+    const last = window.__notifLastSchedule || {};
+    const keys = Object.keys(last);
+    if (keys.length === 0) {
+      r.push('最近调度: 本会话尚未成功执行过调度');
+    } else {
+      keys.forEach(k => {
+        const v = last[k];
+        r.push('最近调度[' + k + ']: ' + v.at + ' 生成' + v.total + ' 调度' + v.scheduled + ' 丢弃' + v.dropped + ' 剩余配额' + v.budget);
+      });
+    }
+  } catch (e) { /* ignore */ }
+
+  alert(r.join('\n'));
 }
 
 export async function scheduleReminderNotifications() {

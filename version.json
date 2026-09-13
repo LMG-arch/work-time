@@ -1,14 +1,12 @@
 {
-  "version": "3.17.43",
-  "versionCode": 80,
-  "releaseDate": "2026-09-13",
-  "downloadUrl": "https://github.com/LMG-arch/work-time/releases/download/v3.17.43/work-calendar-v3.17.43.apk",
+  "version": "3.17.44",
+  "versionCode": 81,
+  "releaseDate": "2026-09-14",
+  "downloadUrl": "https://github.com/LMG-arch/work-time/releases/download/v3.17.44/work-calendar-v3.17.44.apk",
   "changelog": [
-    "紧急修复 v3.17.42 崩溃：shims 精简后裸名 isCapacitorPlatform 未定义（通知调度/会话恢复/统计导出/更新检查全链路受影响）",
-    "S4.2 通知调度迁移：新建 src/lib/notifications.js（调度算法零改动）；reminders.js 精简为纯数据层",
-    "各模块改为显式 import（utils / supabase-client），不再依赖 window.* 垫片解析裸名",
-    "修复启动延迟：renderer.js 就绪门残留已删除的 renderCalendar → 每次启动空等 5 秒",
-    "修复通知交互：死引用 renderCalendar / switchView 改用 Vue 钩子（确认打卡后刷新、点击跳转）"
+    "修复通知 ID 重复：旧算法「时间戳+计数+随机数」会互相抵消，批量调度 56 条时出现重复 ID（后一条覆盖前一条 → 部分提醒静默不响）；改为「秒级基准+自增序号」，实测 56 条全部唯一",
+    "通知自检升级：设置→诊断通知问题 现在输出 版本/通知权限/精确闹钟权限/通知渠道重要度/待发送通知分类计数/最近一次调度结果，一次复制即可定位真机问题",
+    "调度结果记录到内存（__notifLastSchedule）：可确认「到底有没有排上闹钟、排了几条、是否被配额丢弃」"
   ],
   "forceUpdate": false
 }
