@@ -1,15 +1,27 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 
+function formatLocalDate(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
 export const useReminderStore = defineStore('reminder', () => {
   const reminders = ref(window.allReminders || [])
   const reminderRecords = ref(window.allReminderRecords || {})
   const waterCount = ref(0)
 
-  const todayStr = computed(() => {
-    const d = new Date()
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-  })
+  // 响应式日期真值：定时检测跨午夜翻转，避免无依赖 computed 永久缓存昨天日期
+  const todayStr = ref(formatLocalDate(new Date()))
+  const syncTodayStr = () => {
+    const cur = formatLocalDate(new Date())
+    if (cur !== todayStr.value) todayStr.value = cur
+  }
+  if (typeof window !== 'undefined' && !window.__reminderTodayTicker) {
+    window.__reminderTodayTicker = setInterval(syncTodayStr, 30 * 1000)
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) syncTodayStr()
+    })
+  }
 
   const todayRecords = computed(() => reminderRecords.value[todayStr.value] || {})
 

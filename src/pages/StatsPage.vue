@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useCalendarStore } from '../stores/calendarStore.js'
 import { useAppStore } from '../stores/appStore.js'
 import { useTodoStore } from '../stores/todoStore.js'
@@ -17,16 +17,28 @@ const currentYear = ref(new Date().getFullYear())
 const currentMonth = ref(new Date().getMonth())
 
 const refreshCount = ref(0)
-window.__refreshStats = () => { refreshCount.value++ }
+const refreshStatsFn = () => {
+  if (window.allData) calendarStore.daysData = { ...window.allData }
+  refreshCount.value++
+}
+window.__refreshStats = refreshStatsFn
+onBeforeUnmount(() => {
+  if (window.__refreshStats === refreshStatsFn) delete window.__refreshStats
+})
 
-// 月份切换：允许查看任意历史 / 未来月份
-const now = new Date()
+// 月份切换：响应式跟随 reminderStore.todayStr，跨午夜不冻结
+const nowYM = computed(() => {
+  const parts = (reminderStore.todayStr || '').split('-').map(Number)
+  if (parts.length === 3) return { year: parts[0], month: parts[1] - 1 }
+  const d = new Date()
+  return { year: d.getFullYear(), month: d.getMonth() }
+})
 const isCurrentMonth = computed(() =>
-  currentYear.value === now.getFullYear() && currentMonth.value === now.getMonth()
+  currentYear.value === nowYM.value.year && currentMonth.value === nowYM.value.month
 )
 const isFuture = computed(() =>
-  currentYear.value > now.getFullYear() ||
-  (currentYear.value === now.getFullYear() && currentMonth.value > now.getMonth())
+  currentYear.value > nowYM.value.year ||
+  (currentYear.value === nowYM.value.year && currentMonth.value > nowYM.value.month)
 )
 function prevMonth() {
   let m = currentMonth.value - 1, y = currentYear.value
@@ -39,13 +51,13 @@ function nextMonth() {
   currentMonth.value = m; currentYear.value = y
 }
 function goCurrentMonth() {
-  currentYear.value = now.getFullYear()
-  currentMonth.value = now.getMonth()
+  currentYear.value = nowYM.value.year
+  currentMonth.value = nowYM.value.month
 }
 
 onMounted(async () => {
-  currentYear.value = window.currentYear || new Date().getFullYear()
-  currentMonth.value = window.currentMonth || new Date().getMonth()
+  currentYear.value = window.currentYear ?? new Date().getFullYear()
+  currentMonth.value = window.currentMonth ?? new Date().getMonth()
   try {
     await calendarStore.loadData()
     await todoStore.loadTodos()

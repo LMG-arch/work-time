@@ -268,6 +268,15 @@ async function _doSyncCalendarData() {
       }
     }
   }
+  if (Array.isArray(currentData.workData?.todos)) {
+    currentData.workData.todos = currentData.workData.todos.filter(todo => {
+      if (todo && todo.deleted && todo.updatedAt) {
+        const deletedTime = new Date(todo.updatedAt).getTime();
+        if (deletedTime < cutoffTime) return false;
+      }
+      return true;
+    });
+  }
   await applyCalendarData(currentData);
 
   // Push merged data to cloud

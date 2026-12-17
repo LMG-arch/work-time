@@ -2,6 +2,7 @@
 
 const UPDATE_CHECK_URL = 'https://raw.githubusercontent.com/LMG-arch/work-time/main/version.json';
 const UPDATE_CHECK_INTERVAL = 12 * 60 * 60 * 1000; // 12小时检查一次
+const UPDATE_LAST_CHECK_KEY = 'updater-last-check-at';
 
 // 获取本地版本号
 export async function getLocalVersion() {
@@ -35,8 +36,17 @@ export async function getLocalVersion() {
 
 // 版本比较：返回 1 (a>b), 0 (a=b), -1 (a<b)
 export function compareVersions(a, b) {
-  const pa = a.split('.').map(Number);
-  const pb = b.split('.').map(Number);
+  const normalize = (v) =>
+    String(v || '')
+      .trim()
+      .replace(/^v/i, '')
+      .split('-')[0]
+      .replace(/[^\d.]/g, '')
+      .split('.')
+      .filter(Boolean)
+      .map(n => parseInt(n, 10) || 0);
+  const pa = normalize(a);
+  const pb = normalize(b);
   for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
     const na = pa[i] || 0;
     const nb = pb[i] || 0;
@@ -141,10 +151,18 @@ export function startDownload(url) {
   }
 }
 
-// 启动时自动检查更新（静默模式）
+// 启动时自动检查更新（静默模式，遵守 12 小时检查间隔）
 export async function autoCheckUpdate() {
+  try {
+    const lastRaw = window.__storage?.getRaw?.(UPDATE_LAST_CHECK_KEY);
+    const lastAt = lastRaw ? Number(lastRaw) : 0;
+    if (lastAt && (Date.now() - lastAt) < UPDATE_CHECK_INTERVAL) {
+      return;
+    }
+  } catch (_) { /* ignore */ }
   // 延迟 5 秒后检查，避免影响启动速度
   setTimeout(async () => {
+    try { window.__storage?.setRaw?.(UPDATE_LAST_CHECK_KEY, String(Date.now())); } catch (_) { /* ignore */ }
     const remote = await checkForUpdate(true);
     if (remote) {
       showUpdateDialog(remote);

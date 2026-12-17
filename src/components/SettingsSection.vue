@@ -28,12 +28,16 @@ watch(open, (v) => {
     <div
       v-if="collapsible"
       class="settings-group-title settings-collapsible"
+      :class="{ collapsed: !open }"
       @click="open = !open"
     >
-      {{ title }} <span class="collapse-arrow" :class="{ open }">▾</span>
+      <span>{{ title }}</span>
+      <svg class="collapse-arrow" :class="{ open }" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polyline points="6 9 12 15 18 9"/>
+      </svg>
     </div>
     <div v-else class="settings-group-title">{{ title }}</div>
-    <div v-show="!collapsible || open">
+    <div v-show="!collapsible || open" class="settings-group-body">
       <slot />
     </div>
   </div>
@@ -43,28 +47,36 @@ watch(open, (v) => {
 .settings-group {
   background: var(--card, #fff);
   border: 1px solid var(--border, #e0e0e0);
-  border-radius: 12px;
-  padding: 16px;
+  border-radius: 14px;
+  padding: 15px 16px;
   margin-bottom: 12px;
 }
 .settings-group-title {
   font-size: 13px;
   font-weight: 600;
-  color: var(--text-secondary, #666);
+  color: var(--text2, #666);
   margin-bottom: 12px;
-  text-transform: uppercase;
-  letter-spacing: 1px;
+  letter-spacing: 0.6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.settings-group-title.collapsed {
+  margin-bottom: 0;
 }
 .settings-collapsible {
   cursor: pointer;
   user-select: none;
 }
 .collapse-arrow {
-  display: inline-block;
-  transition: transform 0.2s;
-  font-size: 12px;
+  width: 16px;
+  height: 16px;
+  color: var(--text3, #999);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), color 0.2s;
+  flex-shrink: 0;
 }
 .collapse-arrow.open {
   transform: rotate(180deg);
+  color: var(--accent);
 }
 </style>

@@ -1929,11 +1929,20 @@ button:active::after {
 
 /* 主题感知的深度令牌 —— 从各主题自己的 --accent 推导 */
 [data-theme] {
+  --text1: var(--text);
+  --text-secondary: var(--text2);
+  --bg-card: var(--card);
+  --surface-elevated: color-mix(in srgb, var(--card) 94%, #ffffff);
   --shadow-sm: 0 1px 2px color-mix(in srgb, var(--accent) 8%, transparent);
   --shadow-md: 0 6px 16px color-mix(in srgb, var(--accent) 10%, transparent);
   --shadow-lg: 0 16px 48px color-mix(in srgb, var(--accent) 16%, transparent);
   --accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);
   --accent-ring: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+[data-theme="dark"],
+[data-theme="cosmic"] {
+  color-scheme: dark;
+  --surface-elevated: color-mix(in srgb, var(--accent) 10%, #121831);
 }
 
 :root {
@@ -2738,5 +2747,188 @@ body[data-theme] [data-tilt] {
   .today-btn { padding: 5px 10px; font-size: 11px; }
   .stat-card { padding: 12px 4px; }
   .stat-num { font-size: 22px; }
+}
+
+/* ============================================================
+   2026-12-17 · 二轮 UI 精修层（全主题高对比 + 细节打磨）
+   - 统一弹窗实底高对比（--surface-elevated）与暗黑/星海原生控件适配
+   - 日历页：周末表头微调、快捷标签已选态、详情面板排版节奏
+   - 打卡页：提醒卡左侧状态强调条、待确认微光呼吸、喝水卡玻璃质感
+   - 统计页：顶部语义色饰条、图例自动换行防溢出、概览卡片玻璃统一
+   - 底部工具栏：激活态图标微抬升与柔和玻璃悬浮感
+   ============================================================ */
+
+/* 1) 统一弹窗高对比表面 + 精细描边 */
+body[data-theme] .dialog-content,
+body[data-theme] .modal-content,
+body[data-theme] .update-modal-content {
+  background: var(--surface-elevated, var(--card));
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border));
+  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.28), 0 0 0 1px color-mix(in srgb, var(--accent) 10%, transparent);
+}
+body[data-theme] .dialog-overlay {
+  background: rgba(6, 10, 24, 0.52);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+/* 2) 全局表单柔和聚焦环 */
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+/* 3) 日历页细节：周末列柔和区分 + 快捷标签已选态 + 详情日期标题 */
+.weekday-row span:nth-child(6),
+.weekday-row span:nth-child(7) {
+  color: color-mix(in srgb, var(--accent) 72%, var(--text3));
+  font-weight: 600;
+}
+.detail-date {
+  font-family: var(--font-serif);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  color: var(--text);
+  padding-bottom: 8px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+}
+.quick-tag.active {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  border-style: solid;
+  font-weight: 600;
+}
+
+/* 4) 打卡页精修：提醒卡片状态色条 + 玻璃质感 + 待确认微呼吸 */
+.reminder-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--card) 74%, transparent);
+  backdrop-filter: blur(12px) saturate(135%);
+  -webkit-backdrop-filter: blur(12px) saturate(135%);
+  padding-left: 17px;
+  margin-bottom: 8px;
+}
+.reminder-card::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3.5px;
+  border-radius: 0 4px 4px 0;
+  background: var(--accent);
+  opacity: 0.72;
+}
+.reminder-card.confirmed {
+  border-color: color-mix(in srgb, var(--work) 45%, var(--border));
+  background: color-mix(in srgb, var(--work) 9%, var(--card));
+}
+.reminder-card.confirmed::after {
+  background: var(--work);
+  opacity: 0.95;
+}
+.reminder-confirm-btn {
+  border-radius: 999px;
+  padding: 8px 16px;
+}
+.reminder-confirm-btn.pending {
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 34%, transparent);
+  animation: pendingGlow 2.4s ease-in-out infinite;
+}
+@keyframes pendingGlow {
+  0%, 100% { box-shadow: 0 3px 10px color-mix(in srgb, var(--accent) 28%, transparent); }
+  50% { box-shadow: 0 4px 18px color-mix(in srgb, var(--accent) 52%, transparent); }
+}
+
+/* 喝水卡片与历史卡片统一玻璃层次 */
+.water-tracker,
+.history-item,
+.rest-day-skip {
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--card) 74%, transparent);
+  backdrop-filter: blur(12px) saturate(135%);
+  -webkit-backdrop-filter: blur(12px) saturate(135%);
+}
+.water-tracker {
+  margin-top: 12px;
+  padding: 15px 16px;
+}
+.water-progress-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text3) 18%, transparent);
+}
+.water-progress-fill {
+  border-radius: 999px;
+  background: linear-gradient(90deg, #38bdf8, #06b6d4, var(--accent));
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.35);
+}
+.water-count {
+  font-variant-numeric: tabular-nums;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, #38bdf8 16%, transparent);
+}
+
+/* 5) 统计页精修：语义色顶条 + 图例自动换行防溢出 */
+.stat-card {
+  position: relative;
+  overflow: hidden;
+}
+.stat-card::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 16%;
+  right: 16%;
+  height: 3px;
+  border-radius: 0 0 4px 4px;
+  opacity: 0.82;
+}
+.stat-card.work::after { background: var(--work); }
+.stat-card.rest::after { background: var(--rest); }
+.stat-card.trip::after { background: var(--trip); }
+.stat-card.leave::after { background: var(--leave); }
+.stat-card.annual::after { background: var(--annual); }
+.stat-card.sick::after { background: var(--sick); }
+.stat-card.personal::after { background: var(--personal); }
+.stat-card.total::after { background: var(--text3); opacity: 0.45; }
+
+.ratio-section,
+.overview-grid {
+  background: color-mix(in srgb, var(--card) 72%, transparent);
+  backdrop-filter: blur(14px) saturate(145%);
+  -webkit-backdrop-filter: blur(14px) saturate(145%);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-sm);
+}
+.ratio-legend {
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+/* 6) 底部工具栏悬浮玻璃感 + 激活图标轻抬升 */
+.toolbar {
+  backdrop-filter: blur(16px) saturate(145%);
+  -webkit-backdrop-filter: blur(16px) saturate(145%);
+  padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+}
+.tool-btn .tool-icon {
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.tool-btn.active .tool-icon {
+  transform: translateY(-1.5px) scale(1.06);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reminder-confirm-btn.pending { animation: none; }
+  .tool-btn .tool-icon { transition: none; }
 }
 

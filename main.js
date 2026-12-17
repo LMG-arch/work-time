@@ -663,7 +663,7 @@ function createTray() {
   const contextMenu = Menu.buildFromTemplate([
     {
       label: '打开上班日历',
-      click: () => { win.show(); win.focus(); }
+      click: () => { win.show(); win.focus(); win.webContents.send('tray-wake'); }
     },
     { type: 'separator' },
     {
@@ -681,6 +681,7 @@ function createTray() {
   tray.on('double-click', () => {
     win.show();
     win.focus();
+    win.webContents.send('tray-wake');
   });
 }
 

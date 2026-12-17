@@ -54,7 +54,13 @@ async function confirmReminder(r) {
 }
 
 // backward compat
-window.__refreshReminderList = () => reminderStore.refreshFromWindow()
+const refreshListFn = () => reminderStore.refreshFromWindow()
+window.__refreshReminderList = refreshListFn
+onBeforeUnmount(() => {
+  if (window.__refreshReminderList === refreshListFn) {
+    window.__refreshReminderList = () => reminderStore.refreshFromWindow()
+  }
+})
 </script>
 
 <template>
@@ -84,5 +90,5 @@ window.__refreshReminderList = () => reminderStore.refreshFromWindow()
 </template>
 
 <style scoped>
-.rest-day-skip { text-align:center; padding:20px; color:var(--text-secondary,#888); font-size:14px; }
+.rest-day-skip { text-align:center; padding:20px; color:var(--text2, #888); font-size:14px; }
 </style>

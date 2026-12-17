@@ -65,6 +65,7 @@ function onMove(e) {
   const svg = svgRef.value
   if (!svg || pts.value.length === 0) return
   const rect = svg.getBoundingClientRect()
+  if (!rect.width) return
   const relX = ((e.clientX - rect.left) / rect.width) * W
   let best = 0
   let bestD = Infinity
@@ -74,7 +75,9 @@ function onMove(e) {
   })
   hoverIdx.value = best
   const p = pts.value[best]
-  tip.value = { x: (p.x / W) * rect.width, y: p.y }
+  const rawX = (p.x / W) * rect.width
+  const clampedX = Math.max(44, Math.min(rect.width - 44, rawX))
+  tip.value = { x: clampedX, y: Math.max(24, p.y) }
 }
 function onLeave() { hoverIdx.value = -1 }
 
@@ -82,7 +85,13 @@ const hoverInfo = computed(() => (hoverIdx.value >= 0 ? props.series[hoverIdx.va
 </script>
 
 <template>
-  <div class="weekly-area" @mousemove="onMove" @mouseleave="onLeave">
+  <div
+    class="weekly-area"
+    @pointerdown="onMove"
+    @pointermove="onMove"
+    @pointerleave="onLeave"
+    @pointercancel="onLeave"
+  >
     <svg ref="svgRef" :viewBox="`0 0 ${W} ${H}`" preserveAspectRatio="none" class="area-svg">
       <defs>
         <linearGradient :id="gradId" x1="0" y1="0" x2="0" y2="1">

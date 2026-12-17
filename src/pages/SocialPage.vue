@@ -5,6 +5,7 @@ import FriendsTab from '../components/FriendsTab.vue'
 import ProfileTab from '../components/ProfileTab.vue'
 import { DialogRoot, DialogPortal, DialogOverlay, DialogContent, DialogTitle, DialogClose } from 'reka-ui'
 import { usePullToRefresh } from '../composables/usePullToRefresh.js'
+import { sanitizeUrl } from '../utils.js'
 
 // ===== Tab 管理 =====
 const TABS = [
@@ -56,16 +57,25 @@ onMounted(() => {
   checkFriendRequests()
   window.getEffectiveUserId?.().then(id => { myUserId.value = id })
 })
-window.__refreshSocialFeed = () => { posts.value = []; page.value = 0; hasMore.value = true; loadPosts() }
-window.__refreshFriendRequests = () => checkFriendRequests()
+const refreshSocialFeedFn = () => { posts.value = []; page.value = 0; hasMore.value = true; loadPosts() }
+const refreshFriendRequestsFn = () => checkFriendRequests()
+window.__refreshSocialFeed = refreshSocialFeedFn
+window.__refreshFriendRequests = refreshFriendRequestsFn
+
+function safePreviewUrl(url) {
+  if (!url) return ''
+  const s = String(url)
+  if (s.startsWith('blob:')) return s
+  return sanitizeUrl(s)
+}
 
 function mapPost(p) {
   return {
     ...p,
-    avatar: p.profile?.avatar || '',
+    avatar: sanitizeUrl(p.profile?.avatar || ''),
     nickname: p.profile?.nickname || '匿名',
     createdAt: p.created_at ? formatRelativeTime(p.created_at) : '',
-    imageUrl: p.image_url || '',
+    imageUrl: sanitizeUrl(p.image_url || ''),
     likes: p.likeCount || 0,
     liked: p.liked || false,
     commentCount: p.commentCount || 0,
@@ -82,6 +92,7 @@ function formatRelativeTime(iso) {
   if (diff < 36e5) return Math.floor(diff/6e4) + '分钟前'
   if (diff < 864e5) return Math.floor(diff/36e5) + '小时前'
   if (diff < 6048e5) return Math.floor(diff/864e5) + '天前'
+  if (d.getFullYear() !== now.getFullYear()) return `${d.getFullYear()}年${d.getMonth()+1}月${d.getDate()}日`
   return `${d.getMonth()+1}月${d.getDate()}日`
 }
 
@@ -126,7 +137,11 @@ watch(postImage, (newVal, oldVal) => {
   if (oldVal && postImageUrl.value && postImageUrl.value.startsWith('blob:')) URL.revokeObjectURL(postImageUrl.value)
   postImageUrl.value = newVal ? URL.createObjectURL(newVal) : ''
 })
-onUnmounted(() => { if (postImageUrl.value && postImageUrl.value.startsWith('blob:')) URL.revokeObjectURL(postImageUrl.value) })
+onUnmounted(() => {
+  if (postImageUrl.value && postImageUrl.value.startsWith('blob:')) URL.revokeObjectURL(postImageUrl.value)
+  if (window.__refreshSocialFeed === refreshSocialFeedFn) delete window.__refreshSocialFeed
+  if (window.__refreshFriendRequests === refreshFriendRequestsFn) delete window.__refreshFriendRequests
+})
 
 function openPostModal() { showPostModal.value = true; postText.value = ''; postImage.value = null; editingPost.value = null }
 function closePostModal() { showPostModal.value = false; postImage.value = null; editingPost.value = null }
@@ -297,8 +312,8 @@ function isMyPost(post) {
         <DialogContent class="dialog-content" @interact-outside="closePostModal">
           <DialogTitle class="dialog-title">{{ editingPost ? '编辑动态' : '发布动态' }}</DialogTitle>
           <textarea v-model="postText" placeholder="分享你的心情..." rows="4" class="post-textarea"></textarea>
-          <div v-if="postImage || postImageUrl" class="post-image-preview">
-            <img :src="postImageUrl" class="post-image-preview-img" alt="">
+          <div v-if="postImage || safePreviewUrl(postImageUrl)" class="post-image-preview">
+            <img :src="safePreviewUrl(postImageUrl)" class="post-image-preview-img" alt="">
             <span class="post-image-remove" @click="clearImage">&times;</span>
           </div>
           <div><label class="post-add-image">📷 图片<input type="file" accept="image/*" @change="onImageSelect"></label></div>
@@ -316,21 +331,35 @@ function isMyPost(post) {
 /* ===== 布局：tab 栏固定 + 内容区独立滚动 ===== */
 .social-content { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
 
-/* ===== Tab 栏 ===== */
-.social-tab-bar { display: flex; gap: 0; padding: 8px 12px 0; border-bottom: 1px solid var(--border, rgba(0,0,0,0.08)); margin-bottom: 2px; flex-shrink: 0; }
-.social-tab { flex: 1; text-align: center; padding: 9px 0; font-size: 14px; font-weight: 500; color: var(--text3, #999); cursor: pointer; position: relative; transition: color .2s; user-select: none; -webkit-tap-highlight-color: transparent; }
-.social-tab.active { color: var(--accent, #9d8cff); font-weight: 600; }
-.social-tab.active::after { content: ''; position: absolute; bottom: 0; left: 20%; right: 20%; height: 2.5px; background: var(--accent, #9d8cff); border-radius: 2px; }
-.tab-badge { display: inline-block; min-width: 16px; height: 16px; line-height: 16px; padding: 0 5px; font-size: 11px; border-radius: 8px; background: #e53935; color: #fff; margin-left: 4px; vertical-align: top; }
+/* ===== Tab 栏（现代胶囊分段） ===== */
+.social-tab-bar {
+  display: flex; gap: 4px; padding: 4px; margin: 4px 10px 4px;
+  border-radius: 12px;
+  background: var(--hover, rgba(0,0,0,0.05));
+  border: 1px solid var(--border, rgba(0,0,0,0.08));
+  flex-shrink: 0;
+}
+.social-tab {
+  flex: 1; text-align: center; padding: 7px 0; font-size: 13.5px; font-weight: 500;
+  color: var(--text2, #666); cursor: pointer; position: relative; border-radius: 9px;
+  transition: color .2s, background .2s, box-shadow .2s; user-select: none; -webkit-tap-highlight-color: transparent;
+}
+.social-tab.active {
+  color: #fff; font-weight: 600;
+  background: var(--accent, #9d8cff);
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--accent) 34%, transparent);
+}
+.tab-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; padding: 0 5px; font-size: 10px; font-weight: 700; border-radius: 999px; background: #e53935; color: #fff; margin-left: 4px; vertical-align: middle; }
 
-/* 保持原有样式 */
-.social-header { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px 6px; flex-shrink: 0; }
-.social-title { font-size: 17px; font-weight: 700; color: var(--text1, #333); }
+/* 保持原有样式并修复暗黑/星海变量 */
+.social-header { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px 4px; flex-shrink: 0; }
+.social-title { font-size: 17px; font-weight: 700; color: var(--text, #333); }
 .social-header-actions { display: flex; align-items: center; gap: 8px; }
 .friend-req-badge { font-size: 12px; color: #e53935; cursor: pointer; font-weight: 600; padding: 2px 6px; background: rgba(229,57,53,0.08); border-radius: 8px; }
-.btn-xs { font-size: 13px; padding: 5px 12px; border-radius: 7px; border: none; background: var(--accent, #9d8cff); color: #fff; cursor: pointer; font-weight: 500; }
+.btn-xs { font-size: 13px; padding: 6px 14px; border-radius: 999px; border: none; background: var(--accent, #9d8cff); color: #fff; cursor: pointer; font-weight: 600; box-shadow: 0 3px 10px color-mix(in srgb, var(--accent) 30%, transparent); transition: transform .15s, opacity .15s; }
+.btn-xs:active { transform: scale(0.95); }
 
-.social-scroll { overflow-y: auto; flex: 1; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: 0 0 8px; }
+.social-scroll { overflow-y: auto; flex: 1; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: 0 0 10px; }
 
 /* 下拉刷新指示器 */
 .ptr-indicator { display: flex; align-items: center; justify-content: center; gap: 8px; overflow: hidden; color: var(--text3, #999); font-size: 12px; }
@@ -338,47 +367,50 @@ function isMyPost(post) {
 .ptr-spinner.spinning { animation: ptr-spin 0.7s linear infinite; }
 @keyframes ptr-spin { to { transform: rotate(360deg); } }
 
-.post-card { margin: 8px 10px; padding: 12px; border-radius: 12px; background: var(--bg-card, rgba(0,0,0,0.02)); transition: transform .15s; }
+.post-card { margin: 10px 10px; padding: 14px; border-radius: 16px; background: color-mix(in srgb, var(--card) 75%, transparent); border: 1px solid var(--border); transition: transform .2s, box-shadow .2s; }
 .post-author-row { display: flex; align-items: center; gap: 10px; }
-.feed-avatar { width: 38px; height: 38px; border-radius: 50%; overflow: hidden; flex-shrink: 0; background: linear-gradient(135deg, var(--accent,#9d8cff), #b388ff); display: flex; align-items: center; justify-content: center; color: #fff; font-size: 16px; font-weight: 600; }
+.feed-avatar { width: 38px; height: 38px; border-radius: 50%; overflow: hidden; flex-shrink: 0; background: linear-gradient(135deg, var(--accent,#9d8cff), color-mix(in srgb, var(--accent,#9d8cff) 65%, #fff)); display: flex; align-items: center; justify-content: center; color: #fff; font-size: 16px; font-weight: 600; box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 26%, transparent); }
 .feed-avatar img { width: 100%; height: 100%; object-fit: cover; }
 .post-meta { flex: 1; min-width: 0; }
-.post-nickname { font-size: 14px; font-weight: 600; color: var(--text1, #333); }
-.post-time { font-size: 11px; color: var(--text3, #bbb); margin-top: 1px; }
-.post-delete { font-size: 18px; color: #ccc; cursor: pointer; padding: 2px; line-height: 1; }
+.post-nickname { font-size: 14px; font-weight: 600; color: var(--text, #333); }
+.post-time { font-size: 11px; color: var(--text3, #999); margin-top: 1px; }
+.post-delete { font-size: 18px; color: var(--text3, #aaa); cursor: pointer; padding: 2px 4px; line-height: 1; transition: color .15s; }
 .post-delete:hover { color: #e53935; }
-.post-edit { font-size: 15px; color: #ccc; cursor: pointer; padding: 2px 4px; line-height: 1; }
+.post-edit { font-size: 15px; color: var(--text3, #aaa); cursor: pointer; padding: 2px 6px; line-height: 1; transition: color .15s; }
 .post-edit:hover { color: var(--accent, #9d8cff); }
-.post-text { margin-top: 8px; font-size: 14px; line-height: 1.55; color: var(--text1, #333); word-break: break-all; white-space: pre-wrap; }
-.post-image { width: 100%; border-radius: 8px; margin-top: 8px; display: block; }
-.post-actions { display: flex; gap: 20px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border, rgba(0,0,0,0.06)); }
-.post-action { font-size: 13px; color: var(--text3, #888); cursor: pointer; user-select: none; }
-.post-action.is-liked { color: var(--accent, #9d8cff); font-weight: 600; }
-.post-comments { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border, rgba(0,0,0,0.06)); }
-.comment-item { font-size: 13px; padding: 4px 0; color: var(--text2, #666); line-height: 1.45; }
+.post-text { margin-top: 10px; font-size: 14px; line-height: 1.6; color: var(--text, #333); word-break: break-word; white-space: pre-wrap; }
+.post-image { width: 100%; border-radius: 12px; margin-top: 10px; display: block; border: 1px solid var(--border); }
+.post-actions { display: flex; gap: 10px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border, rgba(0,0,0,0.06)); }
+.post-action { font-size: 12.5px; color: var(--text2, #888); cursor: pointer; user-select: none; padding: 4px 12px; border-radius: 999px; background: var(--hover); transition: all .18s; }
+.post-action:hover { color: var(--accent, #9d8cff); }
+.post-action.is-liked { color: var(--accent, #9d8cff); background: color-mix(in srgb, var(--accent) 16%, transparent); font-weight: 600; }
+.post-comments { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border, rgba(0,0,0,0.06)); }
+.comment-item { font-size: 13px; padding: 4px 0; color: var(--text2, #666); line-height: 1.5; }
+.comment-item strong { color: var(--text, #333); }
 .comment-empty { font-size: 12px; color: var(--text3, #aaa); padding: 6px 0; }
-.comment-input-row { display: flex; gap: 6px; margin-top: 8px; }
-.comment-input { flex: 1; font-size: 13px; padding: 6px 10px; border: 1px solid var(--border, #ddd); border-radius: 7px; outline: none; background: transparent; color: var(--text1, #333); box-sizing: border-box; }
-.comment-send { font-size: 13px; padding: 6px 14px; border-radius: 7px; border: none; background: var(--accent, #9d8cff); color: #fff; cursor: pointer; font-weight: 500; white-space: nowrap; }
+.comment-input-row { display: flex; gap: 8px; margin-top: 8px; }
+.comment-input { flex: 1; font-size: 13px; padding: 7px 12px; border: 1px solid var(--border, #ddd); border-radius: 10px; outline: none; background: var(--card); color: var(--text, #333); box-sizing: border-box; transition: border-color .18s, box-shadow .18s; }
+.comment-input:focus { border-color: var(--accent, #9d8cff); box-shadow: 0 0 0 3px var(--accent-ring, rgba(157,140,255,0.22)); }
+.comment-send { font-size: 13px; padding: 7px 14px; border-radius: 10px; border: none; background: var(--accent, #9d8cff); color: #fff; cursor: pointer; font-weight: 600; white-space: nowrap; }
 
 .social-state { text-align: center; padding: 24px 10px; font-size: 13px; color: var(--text3, #999); }
-.social-state.end { color: var(--text3, #ccc); font-size: 12px; }
+.social-state.end { color: var(--text3, #aaa); font-size: 12px; }
 
 /* Post Modal */
-.dialog-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 100; display: flex; align-items: center; justify-content: center; backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
-.dialog-content { background: var(--bg, #fff); border-radius: 14px; padding: 20px; width: calc(100vw - 40px); max-width: 380px; box-shadow: 0 12px 40px rgba(0,0,0,.2); z-index: 101; }
-.dialog-title { font-size: 16px; font-weight: 600; margin-bottom: 12px; color: var(--text1, #333); }
-.post-textarea { width: 100%; min-height: 80px; resize: vertical; border: 1px solid var(--border, #ddd); border-radius: 9px; padding: 10px; font-size: 14px; font-family: inherit; color: var(--text1, #333); box-sizing: border-box; outline: none; box-sizing: border-box; }
-.post-textarea:focus { border-color: var(--accent, #9d8cff); }
+.dialog-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.48); z-index: 100; display: flex; align-items: center; justify-content: center; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.dialog-content { background: var(--surface-elevated, var(--card, #fff)); border: 1px solid var(--border); border-radius: 16px; padding: 20px; width: calc(100vw - 40px); max-width: 380px; box-shadow: 0 18px 48px rgba(0,0,0,.28); z-index: 101; }
+.dialog-title { font-size: 16px; font-weight: 600; margin-bottom: 12px; color: var(--text, #333); }
+.post-textarea { width: 100%; min-height: 88px; resize: vertical; border: 1px solid var(--border, #ddd); border-radius: 10px; padding: 10px 12px; font-size: 14px; font-family: inherit; background: var(--card); color: var(--text, #333); box-sizing: border-box; outline: none; transition: border-color .18s, box-shadow .18s; }
+.post-textarea:focus { border-color: var(--accent, #9d8cff); box-shadow: 0 0 0 3px var(--accent-ring, rgba(157,140,255,0.22)); }
 .post-image-preview { margin-top: 10px; position: relative; }
-.post-image-preview-img { max-width: 100%; border-radius: 8px; display: block; }
-.post-image-remove { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; border-radius: 50%; background: rgba(0,0,0,.5); color: #fff; display: flex; align-items: center; justify-content: center; cursor: pointer; font-size: 14px; }
-.post-add-image { display: inline-flex; align-items: center; gap: 4px; padding: 6px 12px; border-radius: 7px; border: 1px dashed var(--border, #ddd); color: var(--text3, #888); cursor: pointer; font-size: 13px; margin-top: 8px; transition: all .15s; }
-.post-add-image:hover { border-color: var(--accent, #9d8cff); color: var(--accent, #9d8cff); }
+.post-image-preview-img { max-width: 100%; border-radius: 10px; display: block; border: 1px solid var(--border); }
+.post-image-remove { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; border-radius: 50%; background: rgba(0,0,0,.58); color: #fff; display: flex; align-items: center; justify-content: center; cursor: pointer; font-size: 14px; }
+.post-add-image { display: inline-flex; align-items: center; gap: 4px; padding: 6px 12px; border-radius: 9px; border: 1px dashed var(--border, #ddd); color: var(--text2, #888); cursor: pointer; font-size: 13px; margin-top: 8px; transition: all .18s; }
+.post-add-image:hover { border-color: var(--accent, #9d8cff); color: var(--accent, #9d8cff); background: var(--accent-soft); }
 .post-add-image input { display: none; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
-.modal-btn { font-size: 13px; padding: 7px 18px; border-radius: 8px; border: none; cursor: pointer; font-weight: 500; }
-.modal-btn.cancel { background: transparent; color: var(--text3, #888); border: 1px solid var(--border, #ddd); }
+.modal-btn { font-size: 13px; padding: 8px 18px; border-radius: 10px; border: none; cursor: pointer; font-weight: 600; }
+.modal-btn.cancel { background: transparent; color: var(--text2, #888); border: 1px solid var(--border, #ddd); }
 .modal-btn.confirm { background: var(--accent, #9d8cff); color: #fff; }
 .modal-btn.confirm:disabled { opacity: 0.6; cursor: not-allowed; }
 </style>

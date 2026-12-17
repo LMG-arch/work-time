@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, onBeforeUnmount } from 'vue'
 import { useReminderStore } from '../stores/reminderStore.js'
 
 const reminderStore = useReminderStore()
@@ -8,7 +8,10 @@ const WEEKDAYS = ['日','一','二','三','四','五','六']
 
 const last7Days = computed(() => {
   const days = []
-  const today = new Date()
+  const baseParts = (reminderStore.todayStr || '').split('-').map(Number)
+  const today = baseParts.length === 3
+    ? new Date(baseParts[0], baseParts[1] - 1, baseParts[2])
+    : new Date()
   for (let i = 0; i < 7; i++) {
     const d = new Date(today)
     d.setDate(d.getDate() - i)
@@ -30,7 +33,13 @@ const hasRecords = computed(() => {
   })
 })
 
-window.__refreshReminderHistory = () => reminderStore.refreshFromWindow()
+const refreshHistoryFn = () => reminderStore.refreshFromWindow()
+window.__refreshReminderHistory = refreshHistoryFn
+onBeforeUnmount(() => {
+  if (window.__refreshReminderHistory === refreshHistoryFn) {
+    window.__refreshReminderHistory = () => reminderStore.refreshFromWindow()
+  }
+})
 </script>
 
 <template>

@@ -1,38 +1,43 @@
 <script setup>
-import { ref, watch } from 'vue'
+import { ref, computed, onBeforeUnmount } from 'vue'
 import { useTodoStore } from '../stores/todoStore.js'
 import TodoItem from './TodoItem.vue'
 
 const todoStore = useTodoStore()
 
 const props = defineProps({ selectedDate: { type: String, default: null } })
-const todos = ref([])
+const overrideDate = ref(null)
+const refreshTick = ref(0)
 
-window.__refreshTodoList = (dateStr) => {
-  updateList(dateStr)
-}
+const activeDate = computed(() => props.selectedDate || overrideDate.value)
 
-function updateList(dateStr) {
-  const ds = dateStr || props.selectedDate
-  if (!ds) { todos.value = []; return }
+const todos = computed(() => {
+  refreshTick.value
+  const ds = activeDate.value
+  if (!ds) return []
   const d = new Date(ds + 'T00:00:00')
   const weekday = d.getDay()
-  todos.value = todoStore.todos.filter(t => {
-    if (t.deleted) return false
+  return (todoStore.todos || []).filter(t => {
+    if (!t || t.deleted) return false
     if (t.type === 'once') return t.date === ds
     if (t.type === 'weekly') return (t.weekdays || []).includes(weekday)
     return false
   })
-}
+})
 
-// Watch prop changes (Vue CalendarView → DetailPanel → TodoListApp chain)
-watch(() => props.selectedDate, (ds) => {
-  updateList(ds)
-}, { immediate: true })
+const refreshTodoListFn = (dateStr) => {
+  if (dateStr) overrideDate.value = dateStr
+  todoStore.refreshFromWindow()
+  refreshTick.value++
+}
+window.__refreshTodoList = refreshTodoListFn
+onBeforeUnmount(() => {
+  if (window.__refreshTodoList === refreshTodoListFn) delete window.__refreshTodoList
+})
 
 function onRefresh() {
   todoStore.refreshFromWindow()
-  updateList()
+  refreshTick.value++
 }
 </script>
 
@@ -43,12 +48,12 @@ function onRefresh() {
       v-for="todo in todos"
       :key="todo.id"
       :todo="todo"
-      :dateStr="selectedDate"
+      :dateStr="activeDate || ''"
       @refresh="onRefresh"
     />
   </div>
 </template>
 
 <style scoped>
-.todo-empty { text-align:center; color:var(--text-secondary,#999); padding:16px 0; font-size:13px; }
+.todo-empty { text-align:center; color:var(--text3, #999); padding:14px 0; font-size:13px; }
 </style>

@@ -40,5 +40,6 @@ contextBridge.exposeInMainWorld('calendarAPI', {
   // Sync bridge: read/write full store for cloud sync
   syncRead: () => ipcRenderer.invoke('sync-read'),
   syncWrite: (data) => ipcRenderer.invoke('sync-write', data),
-  onDataChanged: (callback) => safeOn('data-changed', callback)
+  onDataChanged: (callback) => safeOn('data-changed', callback),
+  onTrayWake: (callback) => safeOn('tray-wake', callback)
 });

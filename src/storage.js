@@ -194,6 +194,11 @@ async function _restoreFromFS(fs) {
 
 async function initStorage() {
   if (_loaded) return;
+  // 非 Capacitor 平台（Electron / 浏览器）无原生 Filesystem 插件，直接短路退出，避免空转 9 秒
+  if (typeof window === 'undefined' || !window.Capacitor) {
+    _loaded = true;
+    return;
+  }
   if (_loading) return _loading;
   _loading = (async () => {
     let restored = false;

@@ -1,9 +1,10 @@
 // stats.js — Monthly statistics view
+import { Filesystem } from '@capacitor/filesystem';
 
 // 导出统计为图片
 export async function exportStatsAsImage(stats, viewYear, viewMonth) {
-  const year = (viewYear != null) ? viewYear : (window.currentYear || new Date().getFullYear())
-  const month = (viewMonth != null) ? viewMonth : (window.currentMonth || new Date().getMonth())
+  const year = (viewYear != null) ? viewYear : (window.currentYear ?? new Date().getFullYear())
+  const month = (viewMonth != null) ? viewMonth : (window.currentMonth ?? new Date().getMonth())
   const { workDays, restDays, tripDays, leaveDays, annualDays, sickDays, personalDays, noStatus, sortedTags, dayRecords, holidayCount, workdayCount } = stats;
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
@@ -109,34 +110,41 @@ export async function exportStatsAsImage(stats, viewYear, viewMonth) {
   const fileName = `上班日历_${year}年${month + 1}月统计.png`;
 
   if (isCapacitorPlatform()) {
-    // Android: share image (user can save to gallery)
+    // Android: 先落盘取得原生 file URI 再调 Share，避免传入 Web File 对象导致原生 Share 必败
     try {
-      const { Filesystem, Share } = window.Capacitor.Plugins;
-
-      // Convert canvas to blob
       const dataUrl = canvas.toDataURL('image/png');
-      const blob = await (await fetch(dataUrl)).blob();
-      const file = new File([blob], fileName, { type: 'image/png' });
+      const base64Data = dataUrl.split(',')[1];
+      const fsPlugin = Filesystem || window.Capacitor?.Plugins?.Filesystem;
+      const Share = window.Capacitor?.Plugins?.Share;
 
-      if (Share) {
+      if (Share && fsPlugin) {
+        const saved = await fsPlugin.writeFile({
+          path: fileName,
+          data: base64Data,
+          directory: 'CACHE'
+        });
         await Share.share({
           title: '上班日历统计',
           text: `${year}年${month + 1}月考勤统计`,
-          files: [file]
+          files: [saved.uri]
         });
-      } else if (Filesystem) {
-        // Fallback: save to app directory
-        const base64Data = dataUrl.split(',')[1];
-        const result = await Filesystem.writeFile({
+      } else if (fsPlugin) {
+        await fsPlugin.writeFile({
           path: fileName,
           data: base64Data,
           directory: 'DOCUMENTS'
         });
-        showToast('图片已保存，可从文件管理器查看');
+        showToast('图片已保存到文档目录，可从文件管理器查看');
+      } else {
+        const link = document.createElement('a');
+        link.download = fileName;
+        link.href = dataUrl;
+        link.click();
+        showToast('统计图片已导出');
       }
     } catch (e) {
       console.error('[Stats] Export error:', e);
-      if (e.message && e.message.includes('canceled')) {
+      if (e.message && e.message.toLowerCase().includes('cancel')) {
         // User canceled share, do nothing
       } else {
         showToast('导出失败，请截图保存');

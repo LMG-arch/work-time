@@ -75,21 +75,24 @@ async function toggleDone() {
   if (suppressClick.value) { suppressClick.value = false; return }
   try {
     if (props.todo.type === 'once') {
-      await window.calendarAPI.updateTodo(props.todo.id, { done: !props.todo.done })
-      props.todo.done = !props.todo.done
+      const nextDone = !props.todo.done
+      await window.calendarAPI.updateTodo(props.todo.id, { done: nextDone })
+      props.todo.done = nextDone
     } else {
-      const wd = props.todo.weeklyDone || {}
-      wd[props.dateStr] = !wd[props.dateStr]
-      await window.calendarAPI.updateTodo(props.todo.id, { weeklyDone: wd })
-      props.todo.weeklyDone = wd
+      const nextWd = { ...(props.todo.weeklyDone || {}), [props.dateStr]: !(props.todo.weeklyDone?.[props.dateStr]) }
+      await window.calendarAPI.updateTodo(props.todo.id, { weeklyDone: nextWd })
+      props.todo.weeklyDone = nextWd
     }
   } catch (e) {
     console.error('[TodoItem] toggleDone IPC failed:', e.message)
+    window.showToast?.('更新待办状态失败，请重试')
+    return
   }
   emit('refresh')
   await todoStore.loadTodos()
   if (typeof window.renderCalendar === 'function') window.renderCalendar()
   window.__refreshCalendarGrid?.()
+  if (typeof window.scheduleTodoReminders === 'function') window.scheduleTodoReminders()
 }
 
 async function deleteTodo(skipConfirm) {
@@ -102,6 +105,7 @@ async function deleteTodo(skipConfirm) {
       await todoStore.loadTodos()
       if (typeof window.renderCalendar === 'function') window.renderCalendar()
       window.__refreshCalendarGrid?.()
+      if (typeof window.scheduleTodoReminders === 'function') window.scheduleTodoReminders()
       if (typeof window.showToast === 'function') window.showToast('已删除待办')
     }
   } catch (e) {
@@ -132,10 +136,10 @@ function onTodoAction(a) {
     <div class="todo-item-inner" :style="innerStyle">
       <span class="todo-check" @click="toggleDone">{{ done ? '✓' : '' }}</span>
       <div class="todo-view-info" v-if="showDate">
-        <span class="todo-view-text">{{ todo.text }}<template v-if="remindLabel"><span style="font-size:11px;color:var(--text-secondary);">{{ remindLabel }}</span></template></span>
+        <span class="todo-view-text">{{ todo.text }}<template v-if="remindLabel"><span class="todo-remind-tag">{{ remindLabel }}</span></template></span>
         <span class="todo-view-date">{{ dateDisplay }}</span>
       </div>
-      <span class="todo-text" v-else>{{ todo.text }}<template v-if="remindLabel"><span style="font-size:11px;color:var(--text-secondary);">{{ remindLabel }}</span></template></span>
+      <span class="todo-text" v-else>{{ todo.text }}<template v-if="remindLabel"><span class="todo-remind-tag">{{ remindLabel }}</span></template></span>
       <span class="todo-edit" title="编辑" @click="openEdit">✎</span>
       <span class="todo-del" @click="deleteTodo">×</span>
     </div>
@@ -173,23 +177,26 @@ function onTodoAction(a) {
 .todo-item-inner {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 0;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 10px;
   border-bottom: 1px solid var(--border, #e0e0e0);
   font-size: 13px;
   background: var(--card, #fff);
+  color: var(--text, #333);
   will-change: transform;
 }
-.todo-text { flex: 1; }
-.todo-check { width: 24px; height: 24px; border: 1px solid var(--border, #ccc); border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: pointer; font-size: 13px; color: var(--accent); flex-shrink: 0; }
+.todo-text { flex: 1; color: var(--text, #333); }
+.todo-remind-tag { font-size: 11px; color: var(--accent, #7c8bff); margin-left: 4px; font-weight: 500; }
+.todo-check { width: 24px; height: 24px; border: 1.5px solid var(--border, #ccc); border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: pointer; font-size: 13px; color: var(--accent); flex-shrink: 0; transition: all 0.18s ease; }
 .todo-check:hover { border-color: var(--accent); }
-.todo-edit { cursor: pointer; font-size: 14px; color: var(--text-secondary, #999); padding: 2px 4px; }
+.todo-edit { cursor: pointer; font-size: 14px; color: var(--text3, #999); padding: 2px 4px; transition: color 0.15s; }
 .todo-edit:hover { color: var(--accent); }
-.todo-del { cursor: pointer; font-size: 18px; color: #ccc; padding: 2px 4px; min-width: 24px; text-align: center; }
+.todo-del { cursor: pointer; font-size: 18px; color: var(--text3, #aaa); padding: 2px 4px; min-width: 24px; text-align: center; transition: color 0.15s; }
 .todo-del:hover { color: #e53935; }
-.done .todo-text { text-decoration: line-through; color: var(--text-secondary, #bbb); }
+.done .todo-text, .done .todo-view-text { text-decoration: line-through; color: var(--text3, #bbb); }
 .done .todo-check { background: var(--accent, #333); border-color: var(--accent, #333); color: #fff; }
-.todo-view-info { flex: 1; display: flex; flex-direction: column; }
-.todo-view-text { font-size: 13px; }
-.todo-view-date { font-size: 11px; color: var(--text-secondary, #999); margin-top: 2px; }
+.todo-view-info { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.todo-view-text { font-size: 13px; color: var(--text, #333); }
+.todo-view-date { font-size: 11px; color: var(--text3, #999); margin-top: 2px; }
 </style>

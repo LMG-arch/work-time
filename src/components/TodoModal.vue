@@ -124,7 +124,9 @@ async function confirm() {
 
   if (remind.value) {
     updates.remind = remind.value
-    updates.remindTime = remindTime.value
+    updates.remindTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(remindTime.value || '').trim())
+      ? String(remindTime.value).trim()
+      : '09:00'
   } else {
     updates.remind = ''
     updates.remindTime = ''
@@ -155,6 +157,7 @@ async function confirm() {
   window.__refreshTodoView?.()
   if (typeof window.renderCalendar === 'function') window.renderCalendar()
   window.__refreshCalendarGrid?.()
+  if (typeof window.scheduleTodoReminders === 'function') window.scheduleTodoReminders()
 }
 </script>
 

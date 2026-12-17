@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import EmptyIllustration from './EmptyIllustration.vue'
+import { sanitizeUrl } from '../utils.js'
 
 const friends = ref([])
 const requests = ref([])
@@ -66,7 +67,7 @@ async function addFriend() {
       <div class="section-title">好友申请 ({{ requests.length }})</div>
       <div v-for="req in requests" :key="req.id" class="friend-item">
         <div class="friend-info">
-          <img v-if="req.profile?.avatar" :src="req.profile.avatar" class="post-avatar" alt="">
+          <img v-if="sanitizeUrl(req.profile?.avatar)" :src="sanitizeUrl(req.profile?.avatar)" class="post-avatar" alt="">
           <span v-else class="post-avatar avatar-placeholder">{{ (req.profile?.nickname || '?')[0] }}</span>
           <span class="friend-name">{{ req.profile?.nickname || '未知' }}</span>
         </div>
@@ -98,7 +99,7 @@ async function addFriend() {
       <div v-else class="friend-list">
         <div v-for="f in friends" :key="f.id" class="friend-item">
           <div class="friend-info">
-            <img v-if="f.avatar" :src="f.avatar" class="post-avatar" alt="">
+            <img v-if="sanitizeUrl(f.avatar)" :src="sanitizeUrl(f.avatar)" class="post-avatar" alt="">
             <span v-else class="post-avatar avatar-placeholder">{{ (f.nickname || '?')[0] }}</span>
             <span class="friend-name">{{ f.nickname || '未知' }}</span>
           </div>
@@ -114,27 +115,30 @@ async function addFriend() {
 .section-title { font-size: 13px; font-weight: 600; color: var(--text2, #666); margin: 14px 10px 8px; }
 .friend-section:first-child .section-title { margin-top: 6px; }
 
-.friend-item { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; border-radius: 8px; margin: 2px 8px; background: var(--bg-card, rgba(0,0,0,0.03)); transition: background .15s; }
-.friend-item:hover { background: var(--hover, rgba(0,0,0,0.06)); }
+.friend-item { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-radius: 12px; margin: 6px 10px; background: color-mix(in srgb, var(--card) 75%, transparent); border: 1px solid var(--border); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); transition: background .18s, border-color .18s, transform .18s; }
+.friend-item:hover { background: var(--hover); border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
 .friend-info { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
-.friend-info .post-avatar { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; flex-shrink: 0; }
-.friend-info .avatar-placeholder { width: 36px; height: 36px; border-radius: 50%; background: var(--accent, #9d8cff); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 15px; font-weight: 600; flex-shrink: 0; }
-.friend-name { font-size: 14px; color: var(--text1, #333); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.friend-info .post-avatar { width: 38px; height: 38px; border-radius: 50%; object-fit: cover; flex-shrink: 0; border: 1.5px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+.friend-info .avatar-placeholder { width: 38px; height: 38px; border-radius: 50%; background: linear-gradient(135deg, var(--accent, #9d8cff), color-mix(in srgb, var(--accent, #9d8cff) 70%, #fff)); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 15px; font-weight: 600; flex-shrink: 0; }
+.friend-name { font-size: 14px; font-weight: 500; color: var(--text, #333); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .friend-actions { display: flex; gap: 6px; flex-shrink: 0; }
-.friend-btn { font-size: 12px; padding: 4px 12px; border-radius: 6px; border: none; cursor: pointer; font-weight: 500; }
+.friend-btn { font-size: 12px; padding: 5px 12px; border-radius: 8px; border: none; cursor: pointer; font-weight: 600; transition: opacity .15s, transform .15s; }
+.friend-btn:active { transform: scale(0.95); }
 .friend-btn.accept { background: var(--work, #4caf50); color: #fff; }
 .friend-btn.reject { background: #e53935; color: #fff; }
 
-.friend-remove-btn { font-size: 18px; color: #999; cursor: pointer; padding: 2px 6px; line-height: 1; flex-shrink: 0; }
+.friend-remove-btn { font-size: 18px; color: var(--text3, #999); cursor: pointer; padding: 2px 6px; line-height: 1; flex-shrink: 0; transition: color .15s; }
 .friend-remove-btn:hover { color: #e53935; }
 
 /* Add friend */
-.add-friend-section { margin: 4px 8px; }
-.add-friend-row { display: flex; gap: 6px; }
-.add-friend-input { flex: 1; font-size: 13px; padding: 7px 10px; border: 1px solid var(--border, #ddd); border-radius: 7px; outline: none; background: transparent; color: var(--text1, #333); box-sizing: border-box; }
-.add-friend-input:focus { border-color: var(--accent, #9d8cff); }
-.add-friend-btn { font-size: 13px; padding: 7px 14px; border-radius: 7px; border: none; background: var(--accent, #9d8cff); color: #fff; cursor: pointer; font-weight: 500; white-space: nowrap; }
+.add-friend-section { margin: 6px 10px; padding: 12px; border-radius: 14px; background: color-mix(in srgb, var(--card) 75%, transparent); border: 1px solid var(--border); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.add-friend-section .section-title { margin: 0 0 8px; }
+.add-friend-row { display: flex; gap: 8px; }
+.add-friend-input { flex: 1; font-size: 13px; padding: 8px 12px; border: 1px solid var(--border, #ddd); border-radius: 10px; outline: none; background: var(--card); color: var(--text, #333); box-sizing: border-box; transition: border-color .18s, box-shadow .18s; }
+.add-friend-input:focus { border-color: var(--accent, #9d8cff); box-shadow: 0 0 0 3px var(--accent-ring, rgba(157,140,255,0.22)); }
+.add-friend-btn { font-size: 13px; padding: 8px 16px; border-radius: 10px; border: none; background: var(--accent, #9d8cff); color: #fff; cursor: pointer; font-weight: 600; white-space: nowrap; transition: opacity .15s, transform .15s; }
+.add-friend-btn:active { transform: scale(0.96); }
 .add-msg { font-size: 12px; margin-top: 4px; color: var(--work, #4caf50); }
 .add-msg.error { color: #e53935; }
 

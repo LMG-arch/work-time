@@ -88,8 +88,8 @@ onMounted(() => {
   // 同步 premium 总开关到 <html> 类，供纯 CSS 的氛围效果（呼吸/视差）优雅降级
   applyPremiumClass()
   appStore.$subscribe(applyPremiumClass)
-  // 从托盘唤醒时重播启动闪屏
-  document.addEventListener('visibilitychange', onVisibility)
+  // 仅在 Electron 托盘显式唤醒时重播启动闪屏，避免文件选择/权限弹窗/切应用返回时误盖屏
+  window.calendarAPI?.onTrayWake?.(() => { showSplash.value = true })
   // 左边缘滑动关闭浮层
   document.addEventListener('pointerdown', onEdgeDown, { passive: true })
   document.addEventListener('pointerup', onEdgeUp, { passive: true })
@@ -100,14 +100,9 @@ function applyPremiumClass() {
   document.documentElement.classList.toggle('fx-off', off)
 }
 
-function onVisibility() {
-  if (!document.hidden) showSplash.value = true
-}
-
 onBeforeUnmount(() => {
   if (uninstallAmbient) uninstallAmbient()
   if (uninstallSignature) uninstallSignature()
-  document.removeEventListener('visibilitychange', onVisibility)
   document.removeEventListener('pointerdown', onEdgeDown)
   document.removeEventListener('pointerup', onEdgeUp)
 })

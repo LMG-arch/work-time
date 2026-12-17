@@ -14,11 +14,22 @@ export const useAppStore = defineStore('app', () => {
   // 早期版本曾用独立 `theme` 键，造成与经典路径分裂、切换需重启；现统一到此键。
   const theme = ref(window.__storage.getRaw('calendar-theme') || 'cosmic')
   const navSettings = ref(window.__storage.get('navSettings') || {})
-  const syncEnabled = ref(window.__storage.getRaw('syncEnabled') === 'true')
+  const SYNC_KEY = 'calendar-sync-enabled'
+  function loadSyncEnabled() {
+    const raw = window.__storage.getRaw(SYNC_KEY)
+    if (raw !== null) return raw === 'true'
+    const legacy = window.__storage.getRaw('syncEnabled')
+    if (legacy !== null) {
+      window.__storage.setRaw(SYNC_KEY, legacy === 'true' ? 'true' : 'false')
+      return legacy === 'true'
+    }
+    return false
+  }
+  const syncEnabled = ref(loadSyncEnabled())
   // 高级视觉效果的开关与强度档位（星海绽放等氛围/招牌瞬间效果的全局总闸）
   const premium = ref(window.__storage.get('premiumEffects') || { enabled: true, intensity: 'auto' })
-  const currentYear = ref(window.currentYear || new Date().getFullYear())
-  const currentMonth = ref(window.currentMonth || new Date().getMonth())
+  const currentYear = ref(window.currentYear ?? new Date().getFullYear())
+  const currentMonth = ref(window.currentMonth ?? new Date().getMonth())
   const selectedDate = ref(window.selectedDate || null)
 
   function activatePage(page) {
@@ -40,8 +51,9 @@ export const useAppStore = defineStore('app', () => {
   }
 
   function setSyncEnabled(v) {
-    syncEnabled.value = v
-    window.__storage.setRaw('syncEnabled', String(v))
+    const enabled = !!v
+    syncEnabled.value = enabled
+    window.__storage.setRaw(SYNC_KEY, enabled ? 'true' : 'false')
   }
 
   function setPremium(patch) {
@@ -55,9 +67,9 @@ export const useAppStore = defineStore('app', () => {
   }
 
   function refreshFromWindow() {
-    currentYear.value = window.currentYear || new Date().getFullYear()
-    currentMonth.value = window.currentMonth || new Date().getMonth()
-    selectedDate.value = window.selectedDate || null
+    currentYear.value = window.currentYear ?? new Date().getFullYear()
+    currentMonth.value = window.currentMonth ?? new Date().getMonth()
+    selectedDate.value = window.selectedDate ?? null
   }
 
   // Sync Pinia → window.* for old JS backward compat

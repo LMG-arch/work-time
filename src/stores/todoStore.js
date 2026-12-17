@@ -33,7 +33,8 @@ export const useTodoStore = defineStore('todo', () => {
   function isDone(todo, dateStr) {
     if (todo.type === 'once') return !!todo.done
     if (todo.type === 'weekly') {
-      return window.allTodos?.find(t => t.id === todo.id)?.weeklyDone?.[dateStr] || false
+      const target = todos.value.find(t => t.id === todo.id) || todo
+      return !!target?.weeklyDone?.[dateStr]
     }
     return false
   }
@@ -68,13 +69,16 @@ export const useTodoStore = defineStore('todo', () => {
   }
 
   async function toggleDone(todo, dateStr) {
-    if (window.calendarAPI?.toggleTodoDone) {
-      await window.calendarAPI.toggleTodoDone(todo.id, dateStr)
-      // Refresh from window after persistence
-      refreshFromWindow()
-      window.__refreshTodoView?.()
-      window.__refreshCalendarGrid?.()
+    if (!window.calendarAPI?.updateTodo || !todo) return
+    if (todo.type === 'once') {
+      await window.calendarAPI.updateTodo(todo.id, { done: !todo.done })
+    } else if (todo.type === 'weekly' && dateStr) {
+      const wd = { ...(todo.weeklyDone || {}), [dateStr]: !todo.weeklyDone?.[dateStr] }
+      await window.calendarAPI.updateTodo(todo.id, { weeklyDone: wd })
     }
+    await loadTodos()
+    window.__refreshTodoView?.()
+    window.__refreshCalendarGrid?.()
   }
 
   async function updateTodo(id, updates) {

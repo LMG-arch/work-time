@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted, onUnmounted, computed } from 'vue'
 import SettingsSection from '../components/SettingsSection.vue'
+import SettingsToggle from '../components/SettingsToggle.vue'
 import { isCapacitorPlatform, sanitizeUrl } from '../utils.js'
 import { useAppStore } from '../stores/appStore.js'
 
@@ -29,7 +30,7 @@ const emptySelected = window.emptySelected
 const showToast = window.showToast
 
 const safeAvatarUrl = computed(() => {
-  return avatarUrl.value ? sanitizeUrl(avatarUrl.value) || avatarUrl.value : ''
+  return avatarUrl.value ? sanitizeUrl(avatarUrl.value) : ''
 })
 
 // ===== 主题 =====
@@ -54,6 +55,19 @@ const THEMES = window.THEMES || [
   { id: 'cosmic', name: '星海绽放', color: '#9d8cff' },
 ]
 const currentTheme = computed(() => appStore.theme)
+const premiumEnabled = computed({
+  get: () => appStore.premium?.enabled !== false,
+  set: (v) => appStore.setPremium({ enabled: !!v }),
+})
+const premiumIntensity = computed(() => appStore.premium?.intensity || 'auto')
+const INTENSITY_OPTIONS = [
+  { id: 'low', label: '节能' },
+  { id: 'auto', label: '自动' },
+  { id: 'high', label: '绚丽' },
+]
+function setPremiumIntensity(level) {
+  appStore.setPremium({ intensity: level })
+}
 
 function setTheme(themeId) {
   const apply = () => { appStore.setTheme(themeId) }
@@ -232,12 +246,15 @@ const syncEnabled = ref(false)
 const isSyncing = ref(false)
 
 function updateSyncState() {
-  syncEnabled.value = isSyncEnabled()
+  const enabled = isSyncEnabled()
+  syncEnabled.value = enabled
+  appStore.syncEnabled = enabled
 }
 
 async function toggleSync() {
   const next = !syncEnabled.value
   setSyncEnabled(next)
+  appStore.setSyncEnabled(next)
   syncEnabled.value = next
   showToast(next ? '已开启自动同步' : '已关闭自动同步')
   if (next) {
@@ -695,8 +712,34 @@ onUnmounted(() => {
           :class="{ active: currentTheme === t.id }"
           @click="setTheme(t.id)"
         >
-          <div class="theme-dot" :style="{ background: t.color }"></div>
+          <div class="theme-dot" :style="{ background: t.color }">
+            <span v-if="currentTheme === t.id" class="theme-check">✓</span>
+          </div>
           <span>{{ t.name }}</span>
+        </div>
+      </div>
+    </SettingsSection>
+
+    <!-- ===== 视觉与动效 ===== -->
+    <SettingsSection title="视觉与动效" collapsible>
+      <div class="nav-item-row">
+        <div>
+          <div class="nav-item-label">高级氛围动效</div>
+          <div class="settings-hint" style="margin:2px 0 0;">背景呼吸、节气粒子、磁吸倾斜与波纹</div>
+        </div>
+        <SettingsToggle v-model="premiumEnabled" />
+      </div>
+      <div v-if="premiumEnabled" class="intensity-row">
+        <span class="nav-item-label">粒子强度</span>
+        <div class="intensity-pills">
+          <button
+            v-for="opt in INTENSITY_OPTIONS"
+            :key="opt.id"
+            type="button"
+            class="intensity-pill"
+            :class="{ active: premiumIntensity === opt.id }"
+            @click="setPremiumIntensity(opt.id)"
+          >{{ opt.label }}</button>
         </div>
       </div>
     </SettingsSection>
@@ -728,7 +771,7 @@ onUnmounted(() => {
         <div v-for="p in perms" :key="p.key" class="perm-item perm-clickable" @click="requestPerm(p.key)">
           <div>
             <div style="font-size:13px;font-weight:500;">{{ p.name }}</div>
-            <div style="font-size:11px;color:var(--text-secondary);">{{ p.desc }}</div>
+            <div style="font-size:11px;color:var(--text2);">{{ p.desc }}</div>
           </div>
           <span
             class="perm-status"
@@ -828,23 +871,67 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
-  padding: 8px;
-  border: 2px solid transparent;
-  border-radius: 8px;
+  gap: 5px;
+  padding: 9px 6px;
+  border: 1.5px solid var(--border, transparent);
+  background: color-mix(in srgb, var(--card) 65%, transparent);
+  border-radius: 12px;
   cursor: pointer;
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--text, #333);
-  transition: border-color 0.15s;
+  transition: border-color 0.18s, transform 0.18s, background 0.18s, box-shadow 0.18s;
 }
 .theme-opt.active {
   border-color: var(--accent, #333);
+  background: color-mix(in srgb, var(--accent) 12%, var(--card));
+  font-weight: 600;
+  box-shadow: 0 3px 12px color-mix(in srgb, var(--accent) 24%, transparent);
 }
 .theme-dot {
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
-  border: 1px solid rgba(0,0,0,0.1);
+  border: 2px solid rgba(255,255,255,0.45);
+  box-shadow: 0 2px 8px rgba(0,0,0,0.18);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.theme-check {
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  text-shadow: 0 1px 3px rgba(0,0,0,0.45);
+}
+.intensity-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 10px;
+}
+.intensity-pills {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--hover);
+  border: 1px solid var(--border);
+}
+.intensity-pill {
+  padding: 4px 11px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text2);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.18s;
+}
+.intensity-pill.active {
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--accent) 30%, transparent);
 }
 .nav-item-row {
   display: flex;

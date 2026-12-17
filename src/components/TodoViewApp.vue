@@ -1,15 +1,26 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onBeforeUnmount } from 'vue'
 import { useTodoStore } from '../stores/todoStore.js'
+import { useReminderStore } from '../stores/reminderStore.js'
 import TodoItem from './TodoItem.vue'
 import EmptyIllustration from './EmptyIllustration.vue'
 
 const todoStore = useTodoStore()
+const reminderStore = useReminderStore()
 
 const filter = ref('all')
 const refreshTick = ref(0)
 
-window.__refreshTodoView = () => { refreshTick.value++ }
+const refreshTodoViewFn = () => {
+  todoStore.refreshFromWindow()
+  refreshTick.value++
+}
+window.__refreshTodoView = refreshTodoViewFn
+onBeforeUnmount(() => {
+  if (window.__refreshTodoView === refreshTodoViewFn) {
+    window.__refreshTodoView = () => todoStore.refreshFromWindow()
+  }
+})
 
 const onceTodos = computed(() => {
   refreshTick.value
@@ -27,10 +38,7 @@ const weeklyTodos = computed(() => {
   return todoStore.todos.filter(t => t.type === 'weekly' && !t.deleted)
 })
 
-const todayStr = computed(() => {
-  const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`
-})
+const todayStr = computed(() => reminderStore.todayStr)
 
 function filterBy(key) { filter.value = key }
 function onItemRefresh() { refreshTick.value++; todoStore.refreshFromWindow() }
@@ -77,9 +85,9 @@ function openAdd() { window.__openTodoModal?.() }
 </template>
 
 <style scoped>
-.todo-filter-bar { display:flex; gap:0; margin-bottom:12px; background:var(--border,#e0e0e0); border-radius:8px; overflow:hidden; }
-.todo-filter-tab { flex:1; text-align:center; padding:6px 0; font-size:12px; cursor:pointer; color:var(--text-secondary,#666); transition:all 0.15s; }
-.todo-filter-tab.active { background:var(--accent,#333); color:#fff; font-weight:500; }
-.empty-tip { text-align:center; color:var(--text-secondary,#999); padding:24px 0; font-size:13px; }
-.todo-group-title { font-size:12px; font-weight:600; color:var(--text-secondary,#666); padding:8px 0 4px; text-transform:uppercase; letter-spacing:1px; }
+.todo-filter-bar { display:flex; gap:4px; margin-bottom:12px; padding:3px; background:var(--hover, rgba(0,0,0,0.05)); border:1px solid var(--border, #e0e0e0); border-radius:10px; }
+.todo-filter-tab { flex:1; text-align:center; padding:6px 0; font-size:12px; cursor:pointer; color:var(--text2, #666); border-radius:7px; transition:all 0.18s ease; font-weight:500; }
+.todo-filter-tab.active { background:var(--accent, #333); color:#fff; font-weight:600; box-shadow:0 2px 8px color-mix(in srgb, var(--accent) 30%, transparent); }
+.empty-tip { text-align:center; color:var(--text3, #999); padding:24px 0; font-size:13px; }
+.todo-group-title { font-size:12px; font-weight:600; color:var(--text2, #666); padding:10px 2px 6px; letter-spacing:0.8px; }
 </style>

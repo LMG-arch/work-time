@@ -13,7 +13,7 @@
   <script type="module" src="./bootstrap.js"></script>
 </head>
 <body>
-  <!-- 🔍 启动诊断面板：纯内联，不依赖任何外部 JS/CSS -->
+  <!-- 🔍 启动诊断面板：默认隐藏，仅启动失败或 ?debug=1 时展示，避免正常启动时常驻遮挡顶部 -->
   <div id="boot-diag"
     style="position:fixed;top:0;left:0;right:0;z-index:999999;
            background:rgba(0,0,0,0.75);color:#7ee787;
@@ -22,7 +22,7 @@
            border-bottom:1px solid rgba(125,207,255,0.3);
            backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
            pointer-events:none;transition:opacity 0.8s ease;
-           display:flex;align-items:center;gap:8px;">
+           display:none;align-items:center;gap:8px;">
     <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#7ee787;flex-shrink:0;" id="boot-dot"></span>
     <span id="boot-text">Initializing...</span>
   </div>
@@ -30,6 +30,12 @@
     // ===== 启动诊断核心（在任何模块执行前就绪）=====
     var _bootSteps = [];
     var _bootErr = null;
+    var _bootMounted = false;
+    var _bootDebug = typeof location !== 'undefined' && /[?&]debug=1\b/.test(location.search);
+    if (_bootDebug) {
+      var _initDiag = document.getElementById('boot-diag');
+      if (_initDiag) _initDiag.style.display = 'flex';
+    }
 
     // 🔍 协议检测：file:// 协议无法加载 ESM 模块（浏览器安全限制），立即提示
     if (location.protocol === 'file:') {
@@ -40,6 +46,7 @@
       document.getElementById('boot-dot').style.background = '#f0883e';
       var diag = document.getElementById('boot-diag');
       if (diag) {
+        diag.style.display = 'flex';
         diag.style.borderBottomColor = 'rgba(240,136,62,0.6)';
         diag.style.background = 'rgba(240,136,62,0.15)';
       }
@@ -48,12 +55,13 @@
 
     window.__bootLog = function(msg) {
       _bootSteps.push(msg);
+      if (msg.indexOf('Vue mounted') >= 0) _bootMounted = true;
       var el = document.getElementById('boot-text');
       var dot = document.getElementById('boot-dot');
       if (el) el.textContent = msg + ' | ' + new Date().toLocaleTimeString();
       console.log('[BOOT]', msg);
-      // 成功完成时自动淡化（3秒后）
-      if (msg.indexOf('all data loaded') >= 0 || msg.indexOf('OK') >= 0) {
+      // 调试模式下成功完成时自动淡化（3秒后）
+      if (_bootDebug && (msg.indexOf('all data loaded') >= 0 || msg.indexOf('OK') >= 0)) {
         var diag = document.getElementById('boot-diag');
         if (dot) dot.style.background = '#3fb950';
         setTimeout(function() { if (diag) diag.style.opacity = '0'; }, 3000);
@@ -68,6 +76,8 @@
       if (el) { el.textContent = '[ERROR] ' + msg; el.style.color='#f85149'; }
       if (dot) dot.style.background = '#f85149';
       if (diag) {
+        diag.style.display = 'flex';
+        diag.style.opacity = '1';
         diag.style.borderBottomColor = 'rgba(248,81,73,0.6)';
         diag.style.background = 'rgba(248,81,73,0.12)';
       }
@@ -84,9 +94,12 @@
         window.__bootError('Module load failed: ' + msg);
       }
     });
-    // 捕获 unhandled promise rejection
+    // 仅在启动阶段捕获未处理的 Promise 拒绝，挂载后由 vue-main.js 统一分级处理
     window.addEventListener('unhandledrejection', function(e) {
-      window.__bootError('Promise rejected: ' + (e.reason ? e.reason.message || e.reason : 'unknown'));
+      if (_bootMounted) return;
+      var reason = e.reason ? (e.reason.message || String(e.reason)) : 'unknown';
+      if (/failed to fetch|networkerror|load failed|aborterror/i.test(reason)) return;
+      window.__bootError('Promise rejected: ' + reason);
     });
 
     // 模块脚本超时检测：如果 8 秒内 vue-main.js 没有输出任何日志，说明模块没加载

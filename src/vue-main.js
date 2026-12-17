@@ -45,11 +45,31 @@ function showFatal(msg, stack) {
   } catch (_) { /* 极致兜底：连 DOM 都写不了就放弃 */ }
 }
 
+function isNonFatalNetworkError(reason) {
+  if (!reason) return false
+  if (reason.name === 'AbortError') return true
+  const msg = String(reason.message || reason).toLowerCase()
+  return (
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('network request failed') ||
+    msg.includes('load failed') ||
+    msg.includes('fetch failed') ||
+    msg.includes('err_network') ||
+    msg.includes('err_internet_disconnected') ||
+    msg.includes('the user aborted a request')
+  )
+}
+
 window.addEventListener('error', (e) => {
   showFatal(e.message || 'unknown error', e.error && e.error.stack)
 })
 window.addEventListener('unhandledrejection', (e) => {
   const r = e.reason
+  if (isNonFatalNetworkError(r)) {
+    console.warn('[Network] Unhandled promise rejection (suppressed overlay):', r && r.message ? r.message : r)
+    return
+  }
   showFatal('未处理的 Promise 拒绝: ' + (r && r.message ? r.message : r), r && r.stack)
 })
 

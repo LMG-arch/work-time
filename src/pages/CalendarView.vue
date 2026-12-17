@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useCalendarStore } from '../stores/calendarStore.js'
 import { useTodoStore } from '../stores/todoStore.js'
@@ -83,24 +83,35 @@ const refreshCount = ref(0)
 //    calendarStore.selectedDate 作为默认日期（修复 #4 从日历添加待办日期为空）。
 const { currentYear, currentMonth, selectedDate } = storeToRefs(calendarStore)
 
-window.__refreshCalendarGrid = () => { refreshCount.value++ }
-window.__calendarGoToday = goToday
-window.__calendarPrevMonth = prevMonth
-window.__calendarNextMonth = nextMonth
-
-window.__calendarSyncDate = (year, month, selected) => {
+const refreshGridFn = () => {
+  if (window.allData) calendarStore.daysData = { ...window.allData }
+  refreshCount.value++
+}
+const syncDateFn = (year, month, selected) => {
   if (year !== undefined) currentYear.value = year
   if (month !== undefined) currentMonth.value = month
   if (selected !== undefined) selectedDate.value = selected
   refreshCount.value++
 }
+window.__refreshCalendarGrid = refreshGridFn
+window.__calendarGoToday = goToday
+window.__calendarPrevMonth = prevMonth
+window.__calendarNextMonth = nextMonth
+window.__calendarSyncDate = syncDateFn
+
+onBeforeUnmount(() => {
+  if (window.__refreshCalendarGrid === refreshGridFn) {
+    window.__refreshCalendarGrid = () => { calendarStore.daysData = { ...(window.allData || {}) } }
+  }
+  if (window.__calendarGoToday === goToday) delete window.__calendarGoToday
+  if (window.__calendarPrevMonth === prevMonth) delete window.__calendarPrevMonth
+  if (window.__calendarNextMonth === nextMonth) delete window.__calendarNextMonth
+  if (window.__calendarSyncDate === syncDateFn) delete window.__calendarSyncDate
+})
 
 const DAYS_CN = ['一', '二', '三', '四', '五', '六', '日']
 
-const todayStr = computed(() => {
-  const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`
-})
+const todayStr = computed(() => reminderStore.todayStr)
 
 const lunarInfo = computed(() => {
   if (!Lunar) return { ganZhi: '', animal: '', monthName: '' }
