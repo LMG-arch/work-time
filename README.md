@@ -686,6 +686,13 @@ MIT
 
 ## 更新日志
 
+### v3.17.23 (2026-12-18) — 三轮深度巡检修复、体验增强与全页面视觉精修
+- **通知与跨午夜修复**：修复待办跨天提前提醒（提前 1 天 / 2 小时）不生效、Electron 待办双弹窗、已删/已完成待办误响；安卓通知栏确认打卡后同步刷新 Vue 视图，精确闹钟未授予时不再永久锁死缓存，原生 `BackgroundNotificationSchedulerPlugin` 补齐 `getBridge()` 空指针防护；全链路接入跨午夜日期自动同步，待办增删改实时重调度通知
+- **数据安全与同步修复**：修复 Electron 导入漏掉待办与缺少二次确认、CSV 导出补齐全部 7 种状态/过滤墓碑/防公式注入；修正 `sync-write` 整量替换语义与同步开关双键分裂，补齐 `todos` 30 天墓碑清理；修复 Supabase 多设备登录下 `updateProfile`/`isAdmin` 的 `linked_id` 失效、`toggleLike` 未登录误减计数及 Storage 子目录递归清理；补齐头像与动态图片 URL 安全消毒
+- **交互体验与界面精修**：`ClockinPage` 喝水记录与完成度胶囊全面原生 Vue 化；`NoteEditor` 新增未保存状态提示与 `Ctrl+S` 快捷保存，`TagEditor` 增强防误触与已选高亮，`WeeklyArea` 补齐触屏交互与防溢出；修复暗黑/星海主题 CSS 变量断链，升级分段胶囊、玻璃卡片与高对比弹窗，设置页补齐视觉动效总开关与强度档位
+- **稳定性与内存清理**：修复 `SettingsPage` 异步操作卡死/防重入与空客户端防护；`EffectLoop` 钳位 `dt ≤ 50ms` 防止切后台瞬移，`themeColor.cssVar` 优先读取 `document.body` 命中主题覆盖，修复多处动效与组件监听器/订阅泄漏；`usePullToRefresh` / `useSwipe` 加固并发锁、`touchcancel` 回弹与多指 `pointerId` 校验；隔离清理零引用死代码 `src/social/social-ui.js`
+- **版本**：3.17.22 → 3.17.23（versionCode 59 → 60）
+
 ### v3.16.2 (2026-07-11) — 代码审查修复 M1–M4 + 版本元数据修正
 - **M1 面积图周边界对齐**：`WeeklyArea` 周网格线改为按真实周一边界映射（由 `StatsPage` 传入 `weekBoundaries`），不再等距切分；caption「按周」名副其实
 - **M2 里程碑连跨**：连续打卡一次跨过多个里程碑（如 6→31 天）时只庆祝最高档，避免重复撒花；基线守卫不变

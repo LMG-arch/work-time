@@ -329,7 +329,7 @@ try {
     }
 
     // Web / 构建注入回退（避免假更新）
-    return { versionName: window.__APP_VERSION__ || '3.17.22', versionCode: 0 };
+    return { versionName: window.__APP_VERSION__ || '3.17.23', versionCode: 0 };
   }
   },
   writable: true,

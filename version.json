@@ -1,14 +1,14 @@
 {
-  "version": "3.17.22",
-  "versionCode": 59,
-  "releaseDate": "2026-09-07",
-  "downloadUrl": "https://github.com/LMG-arch/work-time/releases/download/v3.17.22/work-calendar-v3.17.22.apk",
+  "version": "3.17.23",
+  "versionCode": 60,
+  "releaseDate": "2026-12-18",
+  "downloadUrl": "https://github.com/LMG-arch/work-time/releases/download/v3.17.23/work-calendar-v3.17.23.apk",
   "changelog": [
-    "fix: 通知「攒一堆、启动才一起弹」根治——根因1：cancelPendingByChannels 失效（getPending 不含 channelId 字段，恒匹配不到，旧通知从不取消、无限堆积）；改为 cancelPendingByKind 用 extra.kind + title 关键词双条件精准取消",
-    "fix: 根因2：resolveExactMode 误判权限字符串（原生返回 denied 而非 notGranted），导致精确闹钟判定失效、权限未授予时走 inexact 被 Doze 延迟合并；改为正确识别 granted/denied/notGranted",
-    "fix: 设置页精确闹钟申请 API 名错误（requestExactNotificationSetting 不存在，应为 changeExactNotificationSetting），导致无法正确授权",
-    "keep: v3.17.21 的 exact:true(setExactAndAllowWhileIdle) 精确触发 + safeSchedule 400 配额 + 14 天窗口保留",
-    "keep: v3.17.19 Bridge 插件异常 crash shield、v3.17.18 WebView 数据目录按版本隔离保留"
+    "fix: 修复跨天提前提醒（1天/2小时）不触发、Electron 待办双弹窗、已删/已完成待办误响及安卓通知栏打卡后 Vue 视图未刷新；补齐精确闹钟未授权重检与原生 Bridge 空指针防护",
+    "fix: 修复 Electron 数据导入丢失待办与缺少确认弹窗、CSV 导出缺失 4 种状态/含墓碑与公式注入风险、云同步 sync-write 覆盖语义及多设备 updateProfile/isAdmin linked_id 失效",
+    "fix: 修复全链路跨午夜日期不同步、同步开关双键分裂、1 月 falsy 陷阱、安卓统计导出传参、头像/帖子 URL 消毒与设置页异步操作卡死/重入问题",
+    "feat: 打卡页喝水卡片与完成度胶囊原生 Vue 化，增强备注未保存提示与 Ctrl+S、标签防误触、面积图触屏交互，设置页补齐视觉动效开关与主题勾选态",
+    "style: 修复暗黑/星海主题 CSS 变量断链并升级全页面玻璃卡片与高对比弹窗；加固动效引擎 dt 钳位、主题色读取与手势多指并发及监听器清理"
   ],
   "forceUpdate": false
 }
