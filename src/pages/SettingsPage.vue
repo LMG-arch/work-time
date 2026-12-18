@@ -90,34 +90,35 @@ const authStatus = ref('')
 const isSubmitting = ref(false)
 
 async function updateAccountUI() {
-  const savedUsername = getSavedUsername()
-  const user = await getCurrentUser()
-  if (user && savedUsername) {
-    isLoggedIn.value = true
-    username.value = savedUsername
-    const profile = await getMyProfile()
-    nickname.value = profile ? profile.nickname : savedUsername
-    displayId.value = profile ? profile.display_id : '-'
-    if (profile && profile.avatar) {
-      avatarUrl.value = profile.avatar
+  try {
+    const savedUsername = getSavedUsername?.()
+    const user = await getCurrentUser?.()
+    if (user && savedUsername) {
+      isLoggedIn.value = true
+      username.value = savedUsername
+      const profile = await getMyProfile?.()
+      nickname.value = profile ? profile.nickname : savedUsername
+      displayId.value = profile ? profile.display_id : '-'
+      avatarUrl.value = profile && profile.avatar ? profile.avatar : ''
     } else {
-      avatarUrl.value = ''
+      isLoggedIn.value = false
+      regUsername.value = ''
+      regPassword.value = ''
+      authStatus.value = ''
     }
-  } else {
-    isLoggedIn.value = false
-    regUsername.value = ''
-    regPassword.value = ''
-    authStatus.value = ''
+  } catch (e) {
+    console.warn('[Settings] updateAccountUI failed:', e.message)
   }
 }
 
 async function handleRegister() {
+  if (isSubmitting.value) return
   if (!regUsername.value.trim() || !regPassword.value) return
   isSubmitting.value = true
   authStatus.value = '注册中...'
   try {
     const result = await registerAccount(regUsername.value.trim(), regPassword.value)
-    if (result.error) {
+    if (result?.error) {
       authStatus.value = result.error
     } else {
       await getMyProfile()
@@ -126,18 +127,21 @@ async function handleRegister() {
       regPassword.value = ''
       await updateAccountUI()
     }
+  } catch (e) {
+    authStatus.value = '注册失败: ' + (e.message || e)
   } finally {
     isSubmitting.value = false
   }
 }
 
 async function handleLogin() {
+  if (isSubmitting.value) return
   if (!regUsername.value.trim() || !regPassword.value) return
   isSubmitting.value = true
   authStatus.value = '登录中...'
   try {
     const result = await loginAccount(regUsername.value.trim(), regPassword.value)
-    if (result.error) {
+    if (result?.error) {
       authStatus.value = result.error
     } else {
       authStatus.value = '登录成功！'
@@ -146,33 +150,46 @@ async function handleLogin() {
       await updateAccountUI()
       try { await syncCalendarData(); await window.refreshAllData?.() } catch (e) { console.warn('[Sync] Post-login sync failed:', e.message) }
     }
+  } catch (e) {
+    authStatus.value = '登录失败: ' + (e.message || e)
   } finally {
     isSubmitting.value = false
   }
 }
 
 async function handleLogout() {
+  if (isSubmitting.value) return
   if (!confirm('确定退出登录？')) return
   isSubmitting.value = true
-  await logoutAccount()
-  await updateAccountUI()
-  showToast('已退出登录')
-  isSubmitting.value = false
+  try {
+    await logoutAccount()
+    await updateAccountUI()
+    showToast('已退出登录')
+  } catch (e) {
+    showToast('退出失败: ' + (e.message || e))
+  } finally {
+    isSubmitting.value = false
+  }
 }
 
 async function handleAvatarUpload(e) {
-  const file = e.target.files[0]
+  const file = e.target.files?.[0]
   if (!file) return
   if (file.size > 5 * 1024 * 1024) { showToast('图片不能超过5MB'); e.target.value = ''; return }
   showToast('正在上传头像...')
-  const result = await uploadAvatar(file)
-  if (result.error) {
-    showToast('上传失败: ' + result.error)
-  } else {
-    avatarUrl.value = result.url
-    showToast('头像已更新 ✓')
+  try {
+    const result = await uploadAvatar(file)
+    if (result?.error) {
+      showToast('上传失败: ' + result.error)
+    } else if (result?.url) {
+      avatarUrl.value = result.url
+      showToast('头像已更新 ✓')
+    }
+  } catch (err) {
+    showToast('上传失败: ' + (err.message || err))
+  } finally {
+    e.target.value = ''
   }
-  e.target.value = ''
 }
 
 // ===== Supabase 配置 =====
@@ -192,53 +209,71 @@ function saveSupabase() {
   }
   saveSupabaseConfig(supabaseUrl.value.trim(), supabaseKey.value.trim())
   window.sb = initSupabase()
+  if (!window.sb) {
+    showToast('配置已保存，但客户端初始化失败，请检查 URL 与 Key')
+    return
+  }
   showToast('配置已保存')
 }
 
+const isTestingSupabase = ref(false)
 async function testSupabase() {
+  if (isTestingSupabase.value) return
   if (!supabaseUrl.value.trim() || !supabaseKey.value.trim()) {
     showToast('请填写完整配置')
     return
   }
-  saveSupabaseConfig(supabaseUrl.value.trim(), supabaseKey.value.trim())
-  window.sb = initSupabase()
+  isTestingSupabase.value = true
   const results = []
   function log(ok, msg) { results.push((ok ? '✓ ' : '✗ ') + msg) }
-  log(true, '配置已保存')
-
   try {
-    const { error } = await window.sb.auth.getSession()
-    if (error) log(false, '会话失败: ' + error.message)
-    else log(true, '会话接口正常')
-  } catch (e) { log(false, '会话异常: ' + e.message) }
+    saveSupabaseConfig(supabaseUrl.value.trim(), supabaseKey.value.trim())
+    window.sb = initSupabase()
+    log(true, '配置已保存')
 
-  try {
-    const { data, error: authErr } = await window.sb.auth.signInAnonymously()
-    if (authErr) log(false, '匿名登录失败: ' + authErr.message)
-    else {
-      log(true, '匿名登录成功: ' + data.user.id.slice(0, 8) + '...')
-      try {
-        const { data: prof } = await window.sb.from('profiles').select('display_id').eq('id', data.user.id).maybeSingle()
-        if (prof && prof.display_id) log(true, '数字ID: ' + prof.display_id)
-      } catch (e) { console.debug('[Test] Profile query failed:', e.message) }
+    if (!window.sb) {
+      log(false, 'Supabase 客户端初始化失败（请检查 URL/Key 格式或 SDK 加载）')
+      window.showDiag?.(results.join('\n'))
+      return
     }
-  } catch (e) { log(false, '匿名登录异常: ' + e.message) }
 
-  try {
-    const { data, error } = await window.sb.from('profiles').select('id').limit(1)
-    if (error) {
-      if (error.code === '42P01') log(false, 'profiles 表不存在 → 请执行 supabase-setup.sql')
-      else log(false, '查询失败: ' + error.message)
-    } else log(true, 'profiles 表可访问')
-  } catch (e) { log(false, '查询异常: ' + e.message) }
+    try {
+      const { error } = await window.sb.auth.getSession()
+      if (error) log(false, '会话失败: ' + error.message)
+      else log(true, '会话接口正常')
+    } catch (e) { log(false, '会话异常: ' + e.message) }
 
-  try {
-    const { error } = await window.sb.from('posts').select('id').limit(1)
-    if (error) log(false, 'posts 表不可用: ' + error.message)
-    else log(true, 'posts 表可访问')
-  } catch (e) { log(false, 'posts 表异常: ' + e.message) }
+    try {
+      const { data, error: authErr } = await window.sb.auth.signInAnonymously()
+      if (authErr) log(false, '匿名登录失败: ' + authErr.message)
+      else if (!data?.user?.id) log(false, '匿名登录未返回用户信息')
+      else {
+        log(true, '匿名登录成功: ' + data.user.id.slice(0, 8) + '...')
+        try {
+          const { data: prof } = await window.sb.from('profiles').select('display_id').eq('id', data.user.id).maybeSingle()
+          if (prof && prof.display_id) log(true, '数字ID: ' + prof.display_id)
+        } catch (e) { console.debug('[Test] Profile query failed:', e.message) }
+      }
+    } catch (e) { log(false, '匿名登录异常: ' + e.message) }
 
-  window.showDiag?.(results.join('\n'))
+    try {
+      const { error } = await window.sb.from('profiles').select('id').limit(1)
+      if (error) {
+        if (error.code === '42P01') log(false, 'profiles 表不存在 → 请执行 supabase-setup.sql')
+        else log(false, '查询失败: ' + error.message)
+      } else log(true, 'profiles 表可访问')
+    } catch (e) { log(false, '查询异常: ' + e.message) }
+
+    try {
+      const { error } = await window.sb.from('posts').select('id').limit(1)
+      if (error) log(false, 'posts 表不可用: ' + error.message)
+      else log(true, 'posts 表可访问')
+    } catch (e) { log(false, 'posts 表异常: ' + e.message) }
+
+    window.showDiag?.(results.join('\n'))
+  } finally {
+    isTestingSupabase.value = false
+  }
 }
 
 // ===== 数据同步 =====
@@ -252,6 +287,7 @@ function updateSyncState() {
 }
 
 async function toggleSync() {
+  if (isSyncing.value) return
   const next = !syncEnabled.value
   setSyncEnabled(next)
   appStore.setSyncEnabled(next)
@@ -259,39 +295,53 @@ async function toggleSync() {
   showToast(next ? '已开启自动同步' : '已关闭自动同步')
   if (next) {
     isSyncing.value = true
-    const r = await syncCalendarData()
-    if (r.error) showToast('同步失败: ' + r.error)
-    else { showToast('同步完成 ✓'); await window.refreshAllData?.() }
-    isSyncing.value = false
+    try {
+      const r = await syncCalendarData()
+      if (r?.error) showToast('同步失败: ' + r.error)
+      else { showToast('同步完成 ✓'); await window.refreshAllData?.() }
+    } catch (e) {
+      showToast('同步失败: ' + (e.message || e))
+    } finally {
+      isSyncing.value = false
+    }
   }
 }
 
 async function syncNow() {
+  if (isSyncing.value) return
   isSyncing.value = true
   try {
     const r = await syncCalendarData()
-    if (r.error) showToast('同步失败: ' + r.error)
+    if (r?.error) showToast('同步失败: ' + r.error)
     else { showToast('同步完成 ✓'); await window.refreshAllData?.() }
+  } catch (e) {
+    showToast('同步失败: ' + (e.message || e))
   } finally { isSyncing.value = false }
 }
 
 async function pushToCloudHandler() {
+  if (isSyncing.value) return
   if (!confirm('上传本地数据将覆盖云端数据，确定继续？')) return
   isSyncing.value = true
   try {
     const r = await pushToCloud()
-    if (r.error) showToast('上传失败: ' + r.error)
+    if (r?.error) showToast('上传失败: ' + r.error)
     else showToast('本地数据已上传到云端 ✓')
+  } catch (e) {
+    showToast('上传失败: ' + (e.message || e))
   } finally { isSyncing.value = false }
 }
 
 async function pullFromCloudHandler() {
+  if (isSyncing.value) return
   if (!confirm('下载云端数据将覆盖本地数据，确定继续？')) return
   isSyncing.value = true
   try {
     const r = await pullFromCloud()
-    if (r.error) showToast('下载失败: ' + r.error)
+    if (r?.error) showToast('下载失败: ' + r.error)
     else { showToast('云端数据已下载到本地 ✓'); await window.refreshAllData?.() }
+  } catch (e) {
+    showToast('下载失败: ' + (e.message || e))
   } finally { isSyncing.value = false }
 }
 
@@ -333,26 +383,38 @@ async function clearData() {
   if (!confirm(`⚠️ 即将清除：${label}\n\n数据移入回收站，可恢复。继续吗？`)) return
   if (!confirm('再次确认？')) return
   showToast('正在清除...')
-  const r = await resetSelected(getSelectedTables())
-  if (r.error) showToast('清除失败: ' + r.error)
-  else { showToast('数据已移入回收站 ✓'); await updateTrashStats() }
+  try {
+    const r = await resetSelected(getSelectedTables())
+    if (r?.error) showToast('清除失败: ' + r.error)
+    else { showToast('数据已移入回收站 ✓'); await updateTrashStats() }
+  } catch (e) {
+    showToast('清除失败: ' + (e.message || e))
+  }
 }
 
 async function restoreData() {
   if (!confirm(`确定从回收站恢复数据？`)) return
   showToast('正在恢复...')
-  const r = await restoreSelected(getSelectedTables())
-  if (r.error) showToast('恢复失败: ' + r.error)
-  else { showToast('数据已恢复 ✓'); await window.refreshAllData?.(); await updateTrashStats() }
+  try {
+    const r = await restoreSelected(getSelectedTables())
+    if (r?.error) showToast('恢复失败: ' + r.error)
+    else { showToast('数据已恢复 ✓'); await window.refreshAllData?.(); await updateTrashStats() }
+  } catch (e) {
+    showToast('恢复失败: ' + (e.message || e))
+  }
 }
 
 async function emptyTrash() {
   if (!confirm('⚠️ 数据将永久删除，无法恢复！确定继续？')) return
   if (!confirm('再次确认？')) return
   showToast('正在清空...')
-  const r = await emptySelected(getSelectedTables())
-  if (r.error) showToast('清空失败: ' + r.error)
-  else { showToast('回收站已清空'); await updateTrashStats() }
+  try {
+    const r = await emptySelected(getSelectedTables())
+    if (r?.error) showToast('清空失败: ' + r.error)
+    else { showToast('回收站已清空'); await updateTrashStats() }
+  } catch (e) {
+    showToast('清空失败: ' + (e.message || e))
+  }
 }
 
 // ===== 自动启动（仅在 Electron 中显示）=====
@@ -360,14 +422,23 @@ const autoLaunchEnabled = ref(false)
 
 async function updateAutoLaunchState() {
   if (!window.calendarAPI?.getAutoLaunch) return
-  autoLaunchEnabled.value = await window.calendarAPI.getAutoLaunch()
+  try {
+    autoLaunchEnabled.value = !!(await window.calendarAPI.getAutoLaunch())
+  } catch (e) {
+    console.warn('[Settings] getAutoLaunch failed:', e.message)
+  }
 }
 
 async function toggleAutoLaunch() {
-  const current = await window.calendarAPI.getAutoLaunch()
-  await window.calendarAPI.setAutoLaunch(!current)
-  autoLaunchEnabled.value = !current
-  showToast(current ? '已关闭开机自启' : '已开启开机自启')
+  if (!window.calendarAPI?.getAutoLaunch || !window.calendarAPI?.setAutoLaunch) return
+  try {
+    const current = await window.calendarAPI.getAutoLaunch()
+    await window.calendarAPI.setAutoLaunch(!current)
+    autoLaunchEnabled.value = !current
+    showToast(current ? '已关闭开机自启' : '已开启开机自启')
+  } catch (e) {
+    showToast('设置开机自启失败: ' + (e.message || e))
+  }
 }
 
 // ===== 安卓权限（仅 Capacitor 平台显示）=====
@@ -530,17 +601,31 @@ function isNavEnabled(itemId) {
 
 // ===== 数据导出/导入 =====
 async function exportData() {
-  await window.calendarAPI.exportData()
-  showToast('数据已导出')
+  if (!window.calendarAPI?.exportData) { showToast('当前环境不支持导出'); return }
+  try {
+    const result = await window.calendarAPI.exportData()
+    if (result?.success) {
+      showToast('数据已导出 ✓')
+    } else if (result?.error) {
+      showToast('导出失败: ' + result.error)
+    }
+  } catch (e) {
+    showToast('导出失败: ' + (e.message || e))
+  }
 }
 
 async function importData() {
-  const result = await window.calendarAPI.importData()
-  if (result.success) {
-    await window.refreshAllData?.()
-    showToast('数据已导入')
-  } else if (result.error) {
-    showToast('导入失败: ' + result.error)
+  if (!window.calendarAPI?.importData) { showToast('当前环境不支持导入'); return }
+  try {
+    const result = await window.calendarAPI.importData()
+    if (result?.success) {
+      await window.refreshAllData?.()
+      showToast('数据已导入 ✓')
+    } else if (result?.error) {
+      showToast('导入失败: ' + result.error)
+    }
+  } catch (e) {
+    showToast('导入失败: ' + (e.message || e))
   }
 }
 
@@ -552,23 +637,18 @@ function checkUpdate() {
 }
 
 // ===== 设置页激活 =====
-onMounted(async () => {
+async function refreshSettingsState() {
   await updateAccountUI()
   loadSupabaseConfig()
   await updateAutoLaunchState()
   updateSyncState()
-  await checkAdmin()
+  try { await checkAdmin() } catch (e) { console.warn('[Settings] checkAdmin failed:', e.message) }
   await checkAndroidPermissions()
-})
-
-window.__refreshSettingsData = async () => {
-  await updateAccountUI()
-  loadSupabaseConfig()
-  await updateAutoLaunchState()
-  updateSyncState()
-  await checkAdmin()
-  await updateTrashStats()
 }
+
+onMounted(refreshSettingsState)
+
+window.__refreshSettingsData = refreshSettingsState
 
 onUnmounted(() => {
   if (window.__refreshSettingsData) {

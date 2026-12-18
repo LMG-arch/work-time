@@ -13,18 +13,25 @@ export function prefersReducedMotion() {
 import { ref, onMounted, onUnmounted } from 'vue'
 
 export function usePrefersReducedMotion() {
-  const reduced = ref(false)
-  let mq
+  const reduced = ref(prefersReducedMotion())
+  let mq = null
+  const handler = (e) => {
+    reduced.value = !!e.matches
+  }
 
   onMounted(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
     mq = window.matchMedia('(prefers-reduced-motion: reduce)')
     reduced.value = mq.matches
-    const handler = (e) => {
-      reduced.value = e.matches
-    }
-    mq.addEventListener('change', handler)
-    onUnmounted(() => mq && mq.removeEventListener('change', handler))
+    if (mq.addEventListener) mq.addEventListener('change', handler)
+    else if (mq.addListener) mq.addListener(handler)
+  })
+
+  onUnmounted(() => {
+    if (!mq) return
+    if (mq.removeEventListener) mq.removeEventListener('change', handler)
+    else if (mq.removeListener) mq.removeListener(handler)
+    mq = null
   })
 
   return reduced

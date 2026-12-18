@@ -13,6 +13,9 @@ const appStore = useAppStore()
 const canvas = ref(null)
 let ctx = null
 let unsubLoop = null
+let unsubRegistry = null
+let unsubStore = null
+let reducedMq = null
 
 function isActive() {
   return appStore.premium?.enabled !== false && !prefersReducedMotion()
@@ -20,7 +23,7 @@ function isActive() {
 
 function resize() {
   const c = canvas.value
-  if (!c) return
+  if (!c || !ctx) return
   const dpr = EffectLoop.dpr
   c.width = Math.floor(window.innerWidth * dpr)
   c.height = Math.floor(window.innerHeight * dpr)
@@ -30,6 +33,7 @@ function resize() {
 }
 
 function render(dt, now) {
+  if (!ctx) return
   ctx.clearRect(0, 0, window.innerWidth, window.innerHeight)
   const env = { w: window.innerWidth, h: window.innerHeight, dt, now }
   for (const effect of effectRegistry.list) {
@@ -50,19 +54,31 @@ function sync() {
 }
 
 onMounted(() => {
-  ctx = canvas.value.getContext('2d')
+  ctx = canvas.value?.getContext('2d') || null
   resize()
   window.addEventListener('resize', resize)
-  effectRegistry.listen(sync)
+  unsubRegistry = effectRegistry.listen(sync)
   // 设置项或主题开关变化时重新评估是否运行
-  appStore.$subscribe(sync)
+  unsubStore = appStore.$subscribe(sync)
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    reducedMq = window.matchMedia('(prefers-reduced-motion: reduce)')
+    if (reducedMq.addEventListener) reducedMq.addEventListener('change', sync)
+    else if (reducedMq.addListener) reducedMq.addListener(sync)
+  }
   sync()
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', resize)
-  if (unsubLoop) unsubLoop()
-  unsubLoop = null
+  if (unsubRegistry) { unsubRegistry(); unsubRegistry = null }
+  if (unsubStore) { unsubStore(); unsubStore = null }
+  if (reducedMq) {
+    if (reducedMq.removeEventListener) reducedMq.removeEventListener('change', sync)
+    else if (reducedMq.removeListener) reducedMq.removeListener(sync)
+    reducedMq = null
+  }
+  if (unsubLoop) { unsubLoop(); unsubLoop = null }
+  ctx = null
 })
 </script>
 

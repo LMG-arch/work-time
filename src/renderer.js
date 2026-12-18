@@ -621,10 +621,11 @@ async function initApp() {
         if (!allReminderRecords[data.date]) allReminderRecords[data.date] = {};
         allReminderRecords[data.date][data.reminderId] = { confirmed: true, at: new Date().toISOString() };
         window.allReminderRecords = allReminderRecords;
+        // 无论当前处于哪一页，始终同步刷新 Pinia reminderStore 缓存
+        window.__refreshReminderList?.();
+        window.__refreshReminderHistory?.();
         if (currentView === 'clockin') {
           renderClockinView();
-          window.__refreshReminderList?.();
-          window.__refreshReminderHistory?.();
         }
         window.renderCalendar();
         window.__refreshCalendarGrid?.();
@@ -640,8 +641,10 @@ async function initApp() {
     if (window.calendarAPI?.onDataChanged) {
       window.calendarAPI.onDataChanged(() => {
         if (typeof autoSyncPush === 'function') {
-          autoSyncPush().then(() => {
-            refreshAllData();
+          autoSyncPush().then((res) => {
+            if (res && !res.debounced && !res.error) {
+              refreshAllData();
+            }
           }).catch(e => {
             console.error('[onDataChanged] Sync failed:', e.message);
           });

@@ -6,8 +6,11 @@
 let probe = null
 
 function getProbe() {
-  if (probe) return probe
-  if (typeof document === 'undefined') return null
+  if (typeof document === 'undefined' || !document.body) return null
+  if (probe) {
+    if (!probe.isConnected) document.body.appendChild(probe)
+    return probe
+  }
   probe = document.createElement('span')
   probe.setAttribute('aria-hidden', 'true')
   probe.style.position = 'fixed'
@@ -18,10 +21,11 @@ function getProbe() {
   return probe
 }
 
-/** 读取 CSS 变量，失败回退 fallback */
+/** 读取 CSS 变量（优先读 body 以命中 body[data-theme] 主题覆盖），失败回退 fallback */
 export function cssVar(name, fallback = '') {
   if (typeof document === 'undefined') return fallback
-  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+  const target = document.body || document.documentElement
+  const v = getComputedStyle(target).getPropertyValue(name).trim()
   return v || fallback
 }
 

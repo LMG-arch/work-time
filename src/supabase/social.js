@@ -23,7 +23,7 @@ async function getEffectiveUserId() {
 
 async function getProfile(userId) {
   if (!window.sb) return null;
-  const { data } = await window.sb.from('profiles').select('*').eq('id', userId).is('deleted_at', null).single();
+  const { data } = await window.sb.from('profiles').select('*').eq('id', userId).is('deleted_at', null).maybeSingle();
   return data;
 }
 
@@ -49,10 +49,11 @@ async function getMyProfile() {
 
 async function updateProfile(updates) {
   if (!window.sb) return null;
-  const user = await ensureSession();
-  if (!user) return null;
+  // 使用 getEffectiveUserId 跟随 linked_id：多设备登录时修改的是真实主账号资料，而非哑链接行
+  const uid = await getEffectiveUserId();
+  if (!uid) return null;
   if (updates.nickname) window.__storage.setRaw('social-nickname', updates.nickname);
-  const { data, error } = await window.sb.from('profiles').update(updates).eq('id', user.id).select().single();
+  const { data, error } = await window.sb.from('profiles').update(updates).eq('id', uid).select().maybeSingle();
   if (error) { console.error('[Supabase] updateProfile error:', error); return null; }
   return data;
 }
@@ -215,8 +216,9 @@ async function updatePost(postId, content, imageUrl) {
 let _likeLock = {};
 
 async function toggleLike(postId) {
+  if (!window.sb) return null;
   const uid = await getEffectiveUserId();
-  if (!uid) return false;
+  if (!uid) return null;
   // Prevent double-click race condition
   // 锁内返回 null 而非 false：与"取消点赞成功"的 false 区分，
   // 调用方据 null 跳过 UI 更新，避免快速双击时计数被多减/状态错乱。
@@ -350,7 +352,7 @@ async function removeFriend(friendId) {
 
 async function getProfileByUserId(userId) {
   if (!window.sb) return null;
-  const { data } = await window.sb.from('profiles').select('id, nickname, avatar').eq('id', userId).is('deleted_at', null).single();
+  const { data } = await window.sb.from('profiles').select('id, nickname, avatar').eq('id', userId).is('deleted_at', null).maybeSingle();
   return data;
 }
 
@@ -366,10 +368,10 @@ async function getProfileByDisplayId(displayId) {
 // ===== Admin =====
 
 async function isAdmin() {
-  // Try with current session
-  const user = await ensureSession();
-  if (user) {
-    const profile = await getProfile(user.id);
+  // 优先走 getEffectiveUserId，兼容多设备 linked_id 场景
+  const uid = await getEffectiveUserId();
+  if (uid) {
+    const profile = await getProfile(uid);
     if (profile && profile.display_id === 1) return true;
   }
   // Fallback: check if saved username has display_id=1 profile
@@ -400,19 +402,37 @@ async function clearAllSocialData() {
   return { error: null };
 }
 
-// Permanently delete storage files (only called from emptyTrash)
+// Permanently delete storage files recursively (only called from emptyTrash)
+// 修复：头像存 avatars/、动态图存 <uid>/ 子目录，原 list('') 仅列根目录且边删边增 offset 会漏删
 async function deleteAllStorageFiles() {
   if (!window.sb) return;
-  try {
+  const bucket = window.sb.storage.from('post-images');
+  async function clearFolder(prefix, depth = 0) {
+    if (depth > 3) return;
     let offset = 0;
-    while (true) {
-      const { data: files } = await window.sb.storage.from('post-images').list('', { limit: 100, offset });
-      if (!files || files.length === 0) break;
-      const paths = files.map(f => f.name);
-      await window.sb.storage.from('post-images').remove(paths);
-      if (files.length < 100) break;
-      offset += files.length;
+    const folders = [];
+    const filePaths = [];
+    for (let guard = 0; guard < 50; guard++) {
+      const { data: entries, error } = await bucket.list(prefix, { limit: 100, offset });
+      if (error || !entries || entries.length === 0) break;
+      for (const entry of entries) {
+        if (!entry || !entry.name) continue;
+        const fullPath = prefix ? `${prefix}/${entry.name}` : entry.name;
+        if (entry.id === null) folders.push(fullPath);
+        else filePaths.push(fullPath);
+      }
+      if (entries.length < 100) break;
+      offset += entries.length;
     }
+    for (let i = 0; i < filePaths.length; i += 100) {
+      await bucket.remove(filePaths.slice(i, i + 100));
+    }
+    for (const sub of folders) {
+      await clearFolder(sub, depth + 1);
+    }
+  }
+  try {
+    await clearFolder('');
   } catch (e) { console.warn('[Storage] deleteAllStorageFiles failed:', e.message); }
 }
 

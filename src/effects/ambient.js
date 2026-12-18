@@ -8,7 +8,7 @@
 // prefers-reduced-motion 守卫（EffectLayer.isActive 已代为拦截循环启停）。
 
 import { effectRegistry } from './registry'
-import { themeAccent, cssVar } from './themeColor'
+import { themeAccent, resolveColor } from './themeColor'
 import { useAppStore } from '../stores/appStore'
 
 /* ---------- 工具 ---------- */
@@ -58,13 +58,13 @@ export function installAmbient() {
   let lastIntensity = intensity
 
   let accentRGB = parseRGB(themeAccent())
-  let snowRGB = parseRGB(cssVar('--text3', 'rgb(150,160,180)'))
+  let snowRGB = parseRGB(resolveColor('var(--text3, rgb(150,160,180))', 'rgb(150,160,180)'))
   let season = getSeason()
 
   /* 主题切换时刷新配色 + 季节 + 重染现有粒子 */
   const mo = new MutationObserver(() => {
     accentRGB = parseRGB(themeAccent())
-    snowRGB = parseRGB(cssVar('--text3', 'rgb(150,160,180)'))
+    snowRGB = parseRGB(resolveColor('var(--text3, rgb(150,160,180))', 'rgb(150,160,180)'))
     season = getSeason()
     for (const p of particles) p.color = colorForSeason()
   })
@@ -77,6 +77,7 @@ export function installAmbient() {
       return
     }
     const vw = window.innerWidth, vh = window.innerHeight
+    if (!vw || !vh) return
     targetX = (e.clientX / vw) * 2 - 1
     targetY = (e.clientY / vh) * 2 - 1
     lastX = e.clientX
@@ -84,8 +85,9 @@ export function installAmbient() {
     hasPointer = true
   }
   const onLeave = () => { hasPointer = false }
+  const onOut = (e) => { if (!e.relatedTarget) onLeave() }
   window.addEventListener('pointermove', onMove, { passive: true })
-  window.addEventListener('pointerout', (e) => { if (!e.relatedTarget) onLeave() }, { passive: true })
+  window.addEventListener('pointerout', onOut, { passive: true })
   window.addEventListener('blur', onLeave)
 
   /* ---------- 粒子 ---------- */
@@ -233,7 +235,7 @@ export function installAmbient() {
 
   return function uninstall() {
     window.removeEventListener('pointermove', onMove)
-    window.removeEventListener('pointerout', onLeave)
+    window.removeEventListener('pointerout', onOut)
     window.removeEventListener('blur', onLeave)
     if (unsubApp) unsubApp()
     unregister()

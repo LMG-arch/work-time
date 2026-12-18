@@ -47,23 +47,29 @@ window.__vueDeactivate = () => { activePage.value = null }
 const currentComponent = computed(() => (activePage.value ? PAGES[activePage.value] : null))
 
 const appStore = useAppStore()
+let uninstallRipple = null
+let uninstallTilt = null
 let uninstallAmbient = null
 let uninstallSignature = null
+let unsubApp = null
+let splashTimer = null
 const showSplash = ref(true)
 
 // 左边缘滑动关闭浮层（移动端「返回 / 收起」手势）
-let edgeX0 = 0, edgeY0 = 0, edgeT0 = 0, edgeActive = false
+let edgeX0 = 0, edgeY0 = 0, edgeT0 = 0, edgeActive = false, edgePid = null
 function onEdgeDown(e) {
   if (e.pointerType !== 'touch') return
-  if (e.clientX > 20) return
+  if (edgeActive || e.clientX > 20) return
   edgeActive = true
+  edgePid = e.pointerId
   edgeX0 = e.clientX
   edgeY0 = e.clientY
   edgeT0 = e.timeStamp
 }
 function onEdgeUp(e) {
-  if (!edgeActive) return
+  if (!edgeActive || e.pointerId !== edgePid) return
   edgeActive = false
+  edgePid = null
   const dx = e.clientX - edgeX0
   const dy = e.clientY - edgeY0
   const dt = e.timeStamp - edgeT0
@@ -72,27 +78,33 @@ function onEdgeUp(e) {
     if (overlay) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   }
 }
+function onEdgeCancel(e) {
+  if (!edgeActive || (e && e.pointerId !== edgePid)) return
+  edgeActive = false
+  edgePid = null
+}
 
 onMounted(() => {
   // 双保险：无论 SplashScreen 内部计时是否异常，最长 4s 后强制收起闪屏，
   // 杜绝「只剩导航栏 / 一片空白」的永久盖屏（沙箱无法跑真机，此为防御性兜底）。
-  setTimeout(() => { showSplash.value = false }, 4000)
+  splashTimer = setTimeout(() => { showSplash.value = false; splashTimer = null }, 4000)
   // 全局按钮墨水波纹：受 premium 总开关与 prefers-reduced-motion 守卫
-  installRipple()
+  uninstallRipple = installRipple()
   // 磁吸倾斜卡片：全局委托，受 premium 总开关与 prefers-reduced-motion 守卫
-  installTilt()
+  uninstallTilt = installTilt()
   // Phase 3 氛围与生命感：背景呼吸/视差驱动 + 光标拖尾 + 节气粒子（单一 RAF）
   uninstallAmbient = installAmbient()
   // Phase 4 招牌瞬间：主题绽放 + 花瓣庆祝（单一 RAF，复用 EffectLayer 全局画布）
   uninstallSignature = installSignature()
   // 同步 premium 总开关到 <html> 类，供纯 CSS 的氛围效果（呼吸/视差）优雅降级
   applyPremiumClass()
-  appStore.$subscribe(applyPremiumClass)
+  unsubApp = appStore.$subscribe(applyPremiumClass)
   // 仅在 Electron 托盘显式唤醒时重播启动闪屏，避免文件选择/权限弹窗/切应用返回时误盖屏
   window.calendarAPI?.onTrayWake?.(() => { showSplash.value = true })
   // 左边缘滑动关闭浮层
   document.addEventListener('pointerdown', onEdgeDown, { passive: true })
   document.addEventListener('pointerup', onEdgeUp, { passive: true })
+  document.addEventListener('pointercancel', onEdgeCancel, { passive: true })
 })
 
 function applyPremiumClass() {
@@ -101,10 +113,17 @@ function applyPremiumClass() {
 }
 
 onBeforeUnmount(() => {
-  if (uninstallAmbient) uninstallAmbient()
-  if (uninstallSignature) uninstallSignature()
+  if (splashTimer) { clearTimeout(splashTimer); splashTimer = null }
+  if (uninstallRipple) { uninstallRipple(); uninstallRipple = null }
+  if (uninstallTilt) { uninstallTilt(); uninstallTilt = null }
+  if (uninstallAmbient) { uninstallAmbient(); uninstallAmbient = null }
+  if (uninstallSignature) { uninstallSignature(); uninstallSignature = null }
+  if (unsubApp) { unsubApp(); unsubApp = null }
   document.removeEventListener('pointerdown', onEdgeDown)
   document.removeEventListener('pointerup', onEdgeUp)
+  document.removeEventListener('pointercancel', onEdgeCancel)
+  if (window.__vueActivate === activate) delete window.__vueActivate
+  delete window.__vueDeactivate
 })
 </script>
 

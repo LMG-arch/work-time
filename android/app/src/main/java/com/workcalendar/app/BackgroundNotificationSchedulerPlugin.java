@@ -25,7 +25,12 @@ public class BackgroundNotificationSchedulerPlugin extends Plugin {
 
         // 在 WebView 中执行 JS 调度代码，使用共享常量
         // eval 需要 ValueCallback 参数，传 null 表示不关心返回值
-        getBridge().eval(NotificationScheduler.SCHEDULING_JS, null);
+        Bridge bridge = getBridge();
+        if (bridge == null) {
+            call.reject("Bridge not available");
+            return;
+        }
+        bridge.eval(NotificationScheduler.SCHEDULING_JS, null);
 
         JSObject result = new JSObject();
         result.put("success", true);

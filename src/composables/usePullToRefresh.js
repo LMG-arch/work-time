@@ -16,61 +16,104 @@ export function usePullToRefresh(targetRef, options = {}) {
 
   let startY = null
   let active = false
+  let touchId = null
   let el = null
+  let unmounted = false
+
+  function findTouch(list, id) {
+    if (!list) return null
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].identifier === id) return list[i]
+    }
+    return null
+  }
 
   function onTouchStart(e) {
-    if (!el) return
+    if (!el || refreshing.value) return
+    if (!e.touches || e.touches.length !== 1) return
     if (el.scrollTop > 0) return
-    startY = e.touches[0].clientY
+    const t = e.touches[0]
+    touchId = t.identifier
+    startY = t.clientY
     active = true
   }
 
   function onTouchMove(e) {
-    if (!active || startY == null) return
-    const d = e.touches[0].clientY - startY
+    if (!active || startY == null || refreshing.value) return
+    if (!e.touches || e.touches.length !== 1) {
+      onTouchCancel()
+      return
+    }
+    const t = findTouch(e.touches, touchId)
+    if (!t) return
+    const d = t.clientY - startY
     if (d <= 0 || el.scrollTop > 0) {
       pullDistance.value = 0
-      if (d <= 0) active = false
+      if (d <= 0) { active = false; touchId = null }
       return
     }
     if (e.cancelable) e.preventDefault()
     pullDistance.value = Math.min(max, d * resistance)
   }
 
-  function onTouchEnd() {
+  function onTouchEnd(e) {
     if (!active) return
+    if (e && e.changedTouches && touchId != null && !findTouch(e.changedTouches, touchId)) return
     active = false
+    touchId = null
+    startY = null
+    if (refreshing.value) return
     if (pullDistance.value >= threshold) {
       refreshing.value = true
       pullDistance.value = Math.min(threshold, max)
-      Promise.resolve(onRefresh && onRefresh())
+      Promise.resolve()
+        .then(() => onRefresh && onRefresh())
         .catch(() => { /* noop */ })
-        .finally(() => { refreshing.value = false; pullDistance.value = 0 })
+        .finally(() => {
+          if (unmounted) return
+          refreshing.value = false
+          pullDistance.value = 0
+        })
     } else {
       pullDistance.value = 0
     }
+  }
+
+  function onTouchCancel() {
+    if (!active) return
+    active = false
+    touchId = null
     startY = null
+    if (!refreshing.value) pullDistance.value = 0
+  }
+
+  function detach(node) {
+    if (!node) return
+    node.removeEventListener('touchstart', onTouchStart)
+    node.removeEventListener('touchmove', onTouchMove)
+    node.removeEventListener('touchend', onTouchEnd)
+    node.removeEventListener('touchcancel', onTouchCancel)
   }
 
   watch(targetRef, (node) => {
     if (el && el !== node) {
-      el.removeEventListener('touchstart', onTouchStart)
-      el.removeEventListener('touchmove', onTouchMove)
-      el.removeEventListener('touchend', onTouchEnd)
+      detach(el)
+      el = null
+      onTouchCancel()
     }
-    if (node) {
+    if (node && el !== node) {
       el = node
       node.addEventListener('touchstart', onTouchStart, { passive: true })
       node.addEventListener('touchmove', onTouchMove, { passive: false })
       node.addEventListener('touchend', onTouchEnd, { passive: true })
+      node.addEventListener('touchcancel', onTouchCancel, { passive: true })
     }
   }, { immediate: true })
 
   onBeforeUnmount(() => {
+    unmounted = true
     if (el) {
-      el.removeEventListener('touchstart', onTouchStart)
-      el.removeEventListener('touchmove', onTouchMove)
-      el.removeEventListener('touchend', onTouchEnd)
+      detach(el)
       el = null
     }
   })

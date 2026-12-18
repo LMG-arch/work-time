@@ -25,6 +25,9 @@ function trackPointer(e) {
   lastMoveTs = performance.now()
 }
 
+// 记录每个目标元素正在播放的涟漪计数及原始内联样式，防止连续点击覆盖 prevOverflow
+const activeTargetState = new WeakMap()
+
 /**
  * 在指定坐标生成一圈涟漪。
  * @param {number} x 点击横坐标；为 null 时回退到最近指针或屏幕中心
@@ -53,7 +56,15 @@ export function spawnRipple(x, y, opts = {}) {
     span.style.left = px - size / 2 + 'px'
     span.style.top = py - size / 2 + 'px'
     document.body.appendChild(span)
-    span.addEventListener('animationend', () => span.remove(), { once: true })
+    let cleaned = false
+    const cleanup = () => {
+      if (cleaned) return
+      cleaned = true
+      clearTimeout(fallbackTimer)
+      span.remove()
+    }
+    const fallbackTimer = setTimeout(cleanup, 1000)
+    span.addEventListener('animationend', cleanup, { once: true })
     return
   }
 
@@ -65,21 +76,38 @@ export function spawnRipple(x, y, opts = {}) {
   span.style.left = px - rect.left - size / 2 + 'px'
   span.style.top = py - rect.top - size / 2 + 'px'
 
-  const prevPos = target.style.position
-  const prevOverflow = target.style.overflow
-  if (getComputedStyle(target).position === 'static') target.style.position = 'relative'
-  target.style.overflow = 'hidden'
+  let state = activeTargetState.get(target)
+  if (!state) {
+    state = {
+      count: 0,
+      prevPos: target.style.position,
+      prevOverflow: target.style.overflow,
+    }
+    activeTargetState.set(target, state)
+    if (getComputedStyle(target).position === 'static') target.style.position = 'relative'
+    target.style.overflow = 'hidden'
+  }
+  state.count++
 
   target.appendChild(span)
-  span.addEventListener(
-    'animationend',
-    () => {
-      span.remove()
-      target.style.position = prevPos
-      target.style.overflow = prevOverflow
-    },
-    { once: true }
-  )
+  let cleaned = false
+  const cleanup = () => {
+    if (cleaned) return
+    cleaned = true
+    clearTimeout(fallbackTimer)
+    span.remove()
+    const st = activeTargetState.get(target)
+    if (st) {
+      st.count--
+      if (st.count <= 0) {
+        target.style.position = st.prevPos
+        target.style.overflow = st.prevOverflow
+        activeTargetState.delete(target)
+      }
+    }
+  }
+  const fallbackTimer = setTimeout(cleanup, 1000)
+  span.addEventListener('animationend', cleanup, { once: true })
 }
 
 export function installRipple() {
@@ -92,7 +120,7 @@ export function installRipple() {
   const handler = (e) => {
     if (appStore.premium?.enabled === false) return
     if (prefersReducedMotion()) return
-    const target = e.target.closest(SELECTOR)
+    const target = e.target && e.target.closest ? e.target.closest(SELECTOR) : null
     if (!target || target.disabled) return
     spawnRipple(e.clientX, e.clientY, { target })
   }
@@ -106,8 +134,9 @@ export function installRipple() {
   window.addEventListener('calendar:success', onSuccess)
 
   const originalToast = window.showToast
+  let wrappedToast = null
   if (typeof originalToast === 'function') {
-    window.showToast = (msg, ...args) => {
+    wrappedToast = (msg, ...args) => {
       try {
         originalToast(msg, ...args)
       } catch (err) {
@@ -117,12 +146,16 @@ export function installRipple() {
         spawnRipple(null, null, { success: true })
       }
     }
+    window.showToast = wrappedToast
   }
 
   return () => {
-    window.removeEventListener('pointerdown', handler)
+    document.removeEventListener('pointerdown', handler)
     window.removeEventListener('pointerdown', trackPointer)
     window.removeEventListener('pointermove', trackPointer)
     window.removeEventListener('calendar:success', onSuccess)
+    if (wrappedToast && window.showToast === wrappedToast) {
+      window.showToast = originalToast
+    }
   }
 }

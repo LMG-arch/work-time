@@ -207,16 +207,20 @@ try {
             }
           }
           if (Array.isArray(imported.todos)) {
-            // 验证 todos 数据
+            // 验证 todos 数据（保留农历、每周完成记录与墓碑标记）
             store.todos = imported.todos.filter(t => t && typeof t === 'object').map(t => ({
               id: typeof t.id === 'string' ? t.id : Date.now().toString(36),
               text: typeof t.text === 'string' ? t.text.slice(0, 200) : '',
               done: !!t.done,
-              type: t.type || 'once',
+              type: t.type === 'weekly' ? 'weekly' : 'once',
               date: typeof t.date === 'string' ? t.date : '',
+              lunarMonth: typeof t.lunarMonth === 'number' ? t.lunarMonth : null,
+              lunarDay: typeof t.lunarDay === 'number' ? t.lunarDay : null,
               weekdays: Array.isArray(t.weekdays) ? t.weekdays : [],
-              remind: t.remind || null,
+              weeklyDone: t.weeklyDone && typeof t.weeklyDone === 'object' ? { ...t.weeklyDone } : undefined,
+              remind: t.remind || '',
               remindTime: typeof t.remindTime === 'string' ? t.remindTime : '',
+              deleted: !!t.deleted,
               updatedAt: typeof t.updatedAt === 'string' ? t.updatedAt : new Date().toISOString()
             }));
           }
@@ -305,16 +309,14 @@ try {
 
   // --- App version ---
   async getAppVersion() {
-    // 优先从全局变量获取（可由 Vite/构建注入）
-    if (window.__APP_VERSION__) return window.__APP_VERSION__;
-
-    // Capacitor 环境
+    // 统一返回 { versionName, versionCode } 对象，避免 updater 读取 .versionName 得 undefined
+    // Capacitor 环境优先取原生真实版本号与 build 号
     if (window.Capacitor && window.Capacitor.Plugins) {
       try {
         const { App } = window.Capacitor.Plugins;
         if (App && App.getInfo) {
           const info = await App.getInfo();
-          return { versionName: info.version, versionCode: parseInt(info.build) || 0 };
+          return { versionName: info.version, versionCode: parseInt(info.build, 10) || 0 };
         }
       } catch (e) { console.warn('[Version] Capacitor getInfo failed:', e.message); }
     }
@@ -326,8 +328,8 @@ try {
       } catch (e) { console.warn('[Version] Electron getAppVersion failed:', e.message); }
     }
 
-    // Web 降级（使用构建注入的真实版本号，避免假更新）
-    return { versionName: window.__APP_VERSION__ || '3.17.5', versionCode: 0 };
+    // Web / 构建注入回退（避免假更新）
+    return { versionName: window.__APP_VERSION__ || '3.17.22', versionCode: 0 };
   }
   },
   writable: true,

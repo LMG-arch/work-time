@@ -249,7 +249,7 @@ export async function diagnoseNotifications() {
           } else {
             results.push('❌ 精确闹钟权限未授予');
             results.push('   解决: 在设置中开启"精确闹钟"权限');
-            results.push('   路径: 设置 → 应用 → 上班日历 → 精确闹��');
+            results.push('   路径: 设置 → 应用 → 上班日历 → 精确闹钟');
           }
         }
       } catch (e) {
@@ -285,8 +285,10 @@ export async function diagnoseNotifications() {
     results.push('ℹ️ 当前不是 Android 环境');
   }
 
-  // 显示诊断结果
-  alert('通知诊断结果:\n\n' + results.join('\n'));
+  // 显示诊断结果（优先用主题化诊断弹窗）
+  const report = '通知诊断结果:\n\n' + results.join('\n');
+  if (typeof showDiag === 'function') showDiag(report);
+  else alert(report);
 }
 
 export function getClockinStatusForDate(dateStr) {
@@ -420,7 +422,9 @@ async function resolveExactMode(LocalNotifications) {
     console.warn('[Notifications] Exact mode resolve error:', e.message);
     useExact = true;
   }
-  _exactModeResolved = true;
+  // 仅当已授予精确闹钟权限时缓存；未授予时不永久锁死，
+  // 用户切到系统设置开启后回到 App 即可自动生效，无需强杀重启。
+  if (useExact) _exactModeResolved = true;
   _exactModeValue = useExact;
   console.log('[Notifications] exact alarm mode =', useExact);
   return useExact;
@@ -492,7 +496,11 @@ export async function scheduleReminderNotifications() {
             }
             if (!allReminderRecords[extra.date]) allReminderRecords[extra.date] = {};
             allReminderRecords[extra.date][extra.reminderId] = { confirmed: true, at: new Date().toISOString() };
+            window.allReminderRecords = allReminderRecords;
             showToast('打卡成功 ✓');
+            window.__refreshReminderList?.();
+            window.__refreshReminderHistory?.();
+            window.__refreshCalendarGrid?.();
             if (typeof currentView !== 'undefined' && currentView === 'clockin') renderClockinView();
             if (typeof renderCalendar === 'function') renderCalendar();
           }
@@ -680,7 +688,7 @@ export async function scheduleTodoReminders() {
       // 与打卡共用同一精确闹钟判定，确保待办提醒也实时、精确触发
       const useExact = await resolveExactMode(LocalNotifications);
 
-      const todosWithRemind = allTodos.filter(t => t.remind && !t.done);
+      const todosWithRemind = allTodos.filter(t => t && t.remind && !t.done && !t.deleted);
       // 修复：调度前先【await】取消旧的待办通知，避免重复叠加与配额泄漏；无待办时也清除。
       // 必须 await —— 否则取消与新调度并发竞争，旧闹钟未释放就叠加新的，长期累积会突破系统上限。
       await cancelPendingByKind('todo', '待办提醒');
@@ -688,10 +696,11 @@ export async function scheduleTodoReminders() {
 
       const notifications = [];
       const today = new Date();
+      const nowMs = Date.now();
 
-      for (let dayOffset = 0; dayOffset < SCHEDULE_HORIZON_DAYS; dayOffset++) {
-        const targetDate = new Date(today);
-        targetDate.setDate(targetDate.getDate() + dayOffset);
+      // 多扫描 1 天以覆盖「提前 1 天 (1440)」落在窗口末端的提醒
+      for (let dayOffset = 0; dayOffset <= SCHEDULE_HORIZON_DAYS; dayOffset++) {
+        const targetDate = new Date(today.getFullYear(), today.getMonth(), today.getDate() + dayOffset);
         const dateStr = dateToStr(targetDate.getFullYear(), targetDate.getMonth(), targetDate.getDate());
         const weekday = targetDate.getDay();
 
@@ -700,32 +709,33 @@ export async function scheduleTodoReminders() {
           if (todo.type === 'once') {
             shouldSchedule = (todo.date === dateStr);
           } else if (todo.type === 'weekly') {
-            shouldSchedule = (todo.weekdays || []).includes(weekday);
+            shouldSchedule = (todo.weekdays || []).includes(weekday) && !todo.weeklyDone?.[dateStr];
           }
 
           if (!shouldSchedule) continue;
 
-          let targetTime = todo.remindTime || '09:00';
+          const targetTime = todo.remindTime || '09:00';
           const [th, tm] = targetTime.split(':').map(Number);
-          let remindMinutes = th * 60 + tm;
-          if (todo.remind !== 'same') {
-            remindMinutes -= parseInt(todo.remind) || 0;
-          }
-          if (remindMinutes < 0) remindMinutes = 0;
+          if (Number.isNaN(th) || Number.isNaN(tm)) continue;
+          const offsetMin = todo.remind === 'same' ? 0 : (parseInt(todo.remind, 10) || 0);
 
-          const scheduleDate = new Date(targetDate);
-          scheduleDate.setHours(Math.floor(remindMinutes / 60), remindMinutes % 60, 0, 0);
+          // 使用真实时间戳减去提前分钟数，正确支持「提前 1 天 (1440)」与跨午夜「提前 2 小时 (120)」
+          const eventDate = new Date(targetDate.getFullYear(), targetDate.getMonth(), targetDate.getDate(), th, tm, 0, 0);
+          const scheduleDate = new Date(eventDate.getTime() - offsetMin * 60 * 1000);
 
-          if (scheduleDate <= new Date()) continue;
+          if (scheduleDate.getTime() <= nowMs) continue;
+
+          const fireDateStr = dateToStr(scheduleDate.getFullYear(), scheduleDate.getMonth(), scheduleDate.getDate());
+          const dayHint = fireDateStr !== dateStr ? `${dateStr.slice(5)} ` : '';
 
           notifications.push({
             id: generateNotifId(),
             title: '上班日历 · 待办提醒',
-            body: `📋 ${todo.text} (${targetTime})`,
+            body: `📋 ${todo.text} (${dayHint}${targetTime})`,
             schedule: { at: scheduleDate, allowWhileIdle: true, exact: useExact },
             smallIcon: 'ic_launcher',
             channelId: 'todo-reminders',
-            extra: { kind: 'todo', todoId: todo.id },
+            extra: { kind: 'todo', todoId: todo.id, eventDate: dateStr },
             sound: 'default',
             vibrate: true
           });
@@ -742,7 +752,14 @@ export async function scheduleTodoReminders() {
   // Capacitor 环境跳过轮询
   if (isCapacitor) return;
 
-  // Web/Electron: 使用轮询机制
+  // Electron 主进程（main.js）已负责待办提醒调度，渲染进程跳过轮询避免双重弹窗
+  const isElectron = typeof window.calendarAPI?.syncRead === 'function';
+  if (isElectron) {
+    console.log('[TodoRemind] Electron detected, skipping renderer polling (handled by main process)');
+    return;
+  }
+
+  // 纯 Web 浏览器：使用轮询机制
   let todoPollingPaused = false;
   if (!window._todoVisibilityHandler_Internal) {
     window._todoVisibilityHandler_Internal = () => {
@@ -754,50 +771,66 @@ export async function scheduleTodoReminders() {
 
   todoRemindTimer = setInterval(() => {
     if (todoPollingPaused) return;
-    const todosWithRemind = allTodos.filter(t => t.remind && !t.done);
+    const todosWithRemind = allTodos.filter(t => t && t.remind && !t.done && !t.deleted);
     if (todosWithRemind.length === 0) return;
 
     const now = new Date();
     const todayStr = getTodayStr();
     const currentTime = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+    const candidateDates = [0, 1].map((offset) => {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
+      return { date: d, dateStr: dateToStr(d.getFullYear(), d.getMonth(), d.getDate()), weekday: d.getDay() };
+    });
 
     for (const todo of todosWithRemind) {
-      if (todo.done) continue;
+      if (todo.done || todo.deleted) continue;
 
-      let appliesToday = false;
-      if (todo.type === 'once' && todo.date === todayStr) appliesToday = true;
-      else if (todo.type === 'weekly' && (todo.weekdays || []).includes(now.getDay())) appliesToday = true;
-
-      if (!appliesToday) continue;
-
-      let targetTime = todo.remindTime || '09:00';
+      const targetTime = todo.remindTime || '09:00';
       const [th, tm] = targetTime.split(':').map(Number);
-      let remindMinutes = th * 60 + tm;
-      if (todo.remind !== 'same') {
-        remindMinutes -= parseInt(todo.remind) || 0;
-      }
-      if (remindMinutes < 0) remindMinutes = 0;
-      const remindTimeStr = `${String(Math.floor(remindMinutes / 60)).padStart(2, '0')}:${String(remindMinutes % 60).padStart(2, '0')}`;
+      if (Number.isNaN(th) || Number.isNaN(tm)) continue;
+      const offsetMin = todo.remind === 'same' ? 0 : (parseInt(todo.remind, 10) || 0);
 
-      if (remindTimeStr !== currentTime) continue;
+      for (const cand of candidateDates) {
+        let applies = false;
+        if (todo.type === 'once' && todo.date === cand.dateStr) applies = true;
+        else if (todo.type === 'weekly' && (todo.weekdays || []).includes(cand.weekday) && !todo.weeklyDone?.[cand.dateStr]) applies = true;
+        if (!applies) continue;
 
-      const remindKey = `todo-reminded-${todo.id}-${todayStr}`;
-      if (localStorage.getItem(remindKey)) continue;
-      localStorage.setItem(remindKey, '1');
+        const eventAt = new Date(cand.date.getFullYear(), cand.date.getMonth(), cand.date.getDate(), th, tm, 0, 0);
+        const fireAt = new Date(eventAt.getTime() - offsetMin * 60 * 1000);
+        const fireDateStr = dateToStr(fireAt.getFullYear(), fireAt.getMonth(), fireAt.getDate());
+        const fireTimeStr = String(fireAt.getHours()).padStart(2, '0') + ':' + String(fireAt.getMinutes()).padStart(2, '0');
 
-      if (window.calendarAPI?.notifyTodo) {
-        window.calendarAPI.notifyTodo(todo.text, targetTime);
-      } else if ('Notification' in window && Notification.permission === 'granted') {
+        if (fireDateStr !== todayStr || fireTimeStr !== currentTime) continue;
+
+        const remindKey = `todo-reminded-${todo.id}-${cand.dateStr}`;
+        if (localStorage.getItem(remindKey)) continue;
         try {
-          const notif = new Notification('上班日历 · 待办提醒', {
-            body: `📋 ${todo.text} (${targetTime})`,
-            icon: 'assets/icon.png',
-            tag: 'todo-' + todo.id,
-            requireInteraction: true
-          });
-          notif.onclick = () => { window.focus(); switchView('clockin'); };
-        } catch (e) {
-          console.warn('[TodoRemind] Web notification error:', e.message);
+          localStorage.setItem(remindKey, String(Date.now()));
+          // 顺手清理超过 7 天的旧去重键，防止 localStorage 缓慢堆积
+          const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+          for (let i = localStorage.length - 1; i >= 0; i--) {
+            const k = localStorage.key(i);
+            if (k && k.startsWith('todo-reminded-')) {
+              const v = Number(localStorage.getItem(k));
+              if (!v || (v > 1 && v < cutoff)) localStorage.removeItem(k);
+            }
+          }
+        } catch (_) { /* ignore quota */ }
+
+        const dayHint = cand.dateStr !== todayStr ? '明天 ' : '';
+        if ('Notification' in window && Notification.permission === 'granted') {
+          try {
+            const notif = new Notification('上班日历 · 待办提醒', {
+              body: `📋 ${todo.text} (${dayHint}${targetTime})`,
+              icon: 'assets/icon.png',
+              tag: 'todo-' + todo.id,
+              requireInteraction: true
+            });
+            notif.onclick = () => { window.focus(); switchView('clockin'); };
+          } catch (e) {
+            console.warn('[TodoRemind] Web notification error:', e.message);
+          }
         }
       }
     }

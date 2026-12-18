@@ -19,7 +19,7 @@ function normalizeReminders(raw) {
 
 // Notify renderer to auto-sync after data changes
 function notifyDataChanged() {
-  if (win) {
+  if (win && !win.isDestroyed()) {
     try { win.webContents.send('data-changed'); } catch (e) { console.error('[Main] notifyDataChanged failed:', e.message); }
   }
 }
@@ -53,17 +53,29 @@ function initStore() {
   cleanupOldDays();
 }
 
-// 清理超过 90 天的墓碑记录，防止数据无限增长
+// 清理超过 90 天的墓碑记录（days 与 todos），防止数据无限增长
 function cleanupOldDays() {
   const cutoff = new Date();
   cutoff.setDate(cutoff.getDate() - 90);
   const cutoffStr = cutoff.toISOString().slice(0, 10);
+  const cutoffMs = cutoff.getTime();
   let cleaned = 0;
   for (const dateStr of Object.keys(store.days)) {
-    if (dateStr < cutoffStr && store.days[dateStr].deleted) {
+    if (dateStr < cutoffStr && store.days[dateStr]?.deleted) {
       delete store.days[dateStr];
       cleaned++;
     }
+  }
+  if (Array.isArray(store.todos)) {
+    const before = store.todos.length;
+    store.todos = store.todos.filter(t => {
+      if (t && t.deleted && t.updatedAt) {
+        const ts = new Date(t.updatedAt).getTime();
+        if (!Number.isNaN(ts) && ts < cutoffMs) return false;
+      }
+      return true;
+    });
+    cleaned += (before - store.todos.length);
   }
   if (cleaned > 0) console.log('[Main] Cleaned', cleaned, 'old tombstone records');
 }
@@ -172,27 +184,41 @@ function registerIPC() {
     });
     if (canceled || !filePath) return { success: false };
 
-    if (filePath.endsWith('.csv')) {
-      const statusMap = { work: '上班', rest: '休息', trip: '出差' };
-      let csv = '日期,状态,备注\n';
-      const sorted = Object.keys(store.days).sort();
-      for (const date of sorted) {
-        const d = store.days[date];
-        const status = statusMap[d.status] || '';
-        const note = (d.note || '').replace(/"/g, '""');
-        csv += `${date},${status},"${note}"\n`;
+    try {
+      if (filePath.endsWith('.csv')) {
+        const statusMap = {
+          work: '上班', rest: '休息', trip: '出差',
+          leave: '请假', annual: '年假', sick: '病假', personal: '事假'
+        };
+        const safeCsvCell = (val) => {
+          const s = String(val || '');
+          const guarded = /^[=+\-@\t\r]/.test(s) ? "'" + s : s;
+          return '"' + guarded.replace(/"/g, '""') + '"';
+        };
+        let csv = '日期,状态,标签,备注\n';
+        const sorted = Object.keys(store.days).sort();
+        for (const date of sorted) {
+          const d = store.days[date];
+          if (!d || d.deleted) continue;
+          const status = statusMap[d.status] || '';
+          const tags = Array.isArray(d.tags) ? d.tags.join('、') : '';
+          csv += `${date},${status},${safeCsvCell(tags)},${safeCsvCell(d.note || '')}\n`;
+        }
+        fs.writeFileSync(filePath, '\uFEFF' + csv, 'utf-8');
+      } else {
+        // Include reminders and records in JSON export
+        const exportObj = {
+          ...store,
+          reminders: (normalizeReminders(store.reminders) || { items: getDefaultReminders() }).items,
+          reminderRecords: store.reminderRecords || {}
+        };
+        fs.writeFileSync(filePath, JSON.stringify(exportObj, null, 2), 'utf-8');
       }
-      fs.writeFileSync(filePath, '﻿' + csv, 'utf-8');
-    } else {
-      // Include reminders and records in JSON export
-      const exportObj = {
-        ...store,
-        reminders: (normalizeReminders(store.reminders) || { items: getDefaultReminders() }).items,
-        reminderRecords: store.reminderRecords || {}
-      };
-      fs.writeFileSync(filePath, JSON.stringify(exportObj, null, 2), 'utf-8');
+      return { success: true, path: filePath };
+    } catch (e) {
+      console.error('[Main] export-data failed:', e.message);
+      return { success: false, error: '写入文件失败: ' + e.message };
     }
-    return { success: true, path: filePath };
   });
 
   ipcMain.handle('import-data', async () => {
@@ -211,6 +237,21 @@ function registerIPC() {
       if (!imported || typeof imported !== 'object') {
         return { success: false, error: '无效的数据格式' };
       }
+
+      const daysCount = imported.days && typeof imported.days === 'object'
+        ? Object.keys(imported.days).filter(k => /^\d{4}-\d{2}-\d{2}$/.test(k)).length
+        : Object.keys(imported).filter(k => /^\d{4}-\d{2}-\d{2}$/.test(k)).length;
+      const todosCount = Array.isArray(imported.todos) ? imported.todos.length : 0;
+
+      const { response } = await dialog.showMessageBox(win, {
+        type: 'warning',
+        buttons: ['取消', '确定导入'],
+        defaultId: 0,
+        cancelId: 0,
+        title: '确认导入数据',
+        message: `即将导入并合并/覆盖本地数据：\n\n打卡记录 ${daysCount} 天\n待办事项 ${todosCount} 条\n\n此操作不可撤销，确定继续吗？`
+      });
+      if (response !== 1) return { success: false, cancelled: true };
 
       if (imported.days && typeof imported.days === 'object') {
         // 验证 days 数据
@@ -241,8 +282,26 @@ function registerIPC() {
           }
         }
       }
+      // 补齐 todos 导入（此前桌面端导入漏掉 todos，导致备份恢复丢失全部待办）
+      if (Array.isArray(imported.todos)) {
+        store.todos = imported.todos.filter(t => t && typeof t === 'object').map(t => ({
+          id: typeof t.id === 'string' ? t.id : crypto.randomUUID(),
+          text: typeof t.text === 'string' ? t.text.slice(0, 200) : '',
+          done: !!t.done,
+          type: t.type === 'weekly' ? 'weekly' : 'once',
+          date: typeof t.date === 'string' ? t.date : '',
+          lunarMonth: typeof t.lunarMonth === 'number' ? t.lunarMonth : null,
+          lunarDay: typeof t.lunarDay === 'number' ? t.lunarDay : null,
+          weekdays: Array.isArray(t.weekdays) ? t.weekdays.filter(w => Number.isInteger(w) && w >= 0 && w <= 6) : [],
+          weeklyDone: t.weeklyDone && typeof t.weeklyDone === 'object' ? { ...t.weeklyDone } : undefined,
+          remind: typeof t.remind === 'string' ? t.remind : '',
+          remindTime: typeof t.remindTime === 'string' ? t.remindTime : '',
+          deleted: !!t.deleted,
+          updatedAt: typeof t.updatedAt === 'string' ? t.updatedAt : new Date().toISOString()
+        }));
+      }
       if (Array.isArray(imported.reminders)) {
-        store.reminders = { items: imported.reminders, updatedAt: null };
+        store.reminders = { items: imported.reminders, updatedAt: new Date().toISOString() };
       } else if (imported.reminders && typeof imported.reminders === 'object' && Array.isArray(imported.reminders.items)) {
         store.reminders = imported.reminders;
       }
@@ -380,46 +439,24 @@ function registerIPC() {
 
   ipcMain.handle('sync-write', (_, data) => {
     if (!data) return;
-    if (data.days) {
-      // 深度合并：按 updatedAt 时间戳比较
-      const mergedDays = { ...store.days };
-      for (const [date, cloudDay] of Object.entries(data.days)) {
-        const localDay = mergedDays[date];
-        if (!localDay) {
-          mergedDays[date] = cloudDay;
-        } else {
-          const localTime = new Date(localDay.updatedAt || 0).getTime();
-          const cloudTime = new Date(cloudDay.updatedAt || 0).getTime();
-          if (cloudTime > localTime) {
-            mergedDays[date] = cloudDay;
-          }
-        }
-      }
-      store.days = mergedDays;
+    // 与 Web/Capacitor 端对齐：调用方（sync 合并 / 单向 pull / 墓碑清理）均传入完整数据集，
+    // 整体替换 days/todos 以支持单向下载覆盖本地及 30 天墓碑清理生效。
+    if (data.days && typeof data.days === 'object') {
+      store.days = { ...data.days };
     }
-    if (data.todos) {
-      const todoMap = {};
-      (store.todos || []).forEach(t => { if (t && t.id) todoMap[t.id] = t; });
-      data.todos.forEach(t => { if (t && t.id) todoMap[t.id] = t; });
-      store.todos = Object.values(todoMap);
+    if (Array.isArray(data.todos)) {
+      store.todos = data.todos.filter(t => t && t.id);
     }
     if (data.reminders) {
       const norm = normalizeReminders(data.reminders);
       if (norm) {
-        const localNorm = normalizeReminders(store.reminders);
-        if (!localNorm || !localNorm.updatedAt || (norm.updatedAt && norm.updatedAt > localNorm.updatedAt)) {
-          store.reminders = norm;
-        }
+        store.reminders = norm;
       } else if (Array.isArray(data.reminders)) {
         store.reminders = { items: data.reminders, updatedAt: null };
       }
     }
-    if (data.reminderRecords) {
-      if (!store.reminderRecords) store.reminderRecords = {};
-      for (const date of Object.keys(data.reminderRecords)) {
-        if (!store.reminderRecords[date]) store.reminderRecords[date] = {};
-        Object.assign(store.reminderRecords[date], data.reminderRecords[date]);
-      }
+    if (data.reminderRecords && typeof data.reminderRecords === 'object') {
+      store.reminderRecords = { ...data.reminderRecords };
     }
     saveStoreSilent();
     scheduleReminders();
@@ -441,7 +478,7 @@ function registerIPC() {
         requireInteraction: true
       });
       notification.on('click', () => {
-        if (win) { win.show(); win.focus(); }
+        if (win && !win.isDestroyed()) { win.show(); win.focus(); }
       });
       notification.show();
       console.log('[Main] Todo notification shown:', text, time);
@@ -520,7 +557,7 @@ function scheduleReminders() {
           if (!store.reminderRecords[todayStr]) store.reminderRecords[todayStr] = {};
           store.reminderRecords[todayStr][r.id] = { confirmed: true, at: new Date().toISOString() };
           saveStore();
-          if (win) {
+          if (win && !win.isDestroyed()) {
             win.webContents.send('reminder-confirmed', { date: todayStr, reminderId: r.id });
             win.show();
             win.focus();
@@ -620,6 +657,9 @@ function createWindow() {
       win.hide();
     }
   });
+  win.on('closed', () => {
+    win = null;
+  });
 }
 
 // --- Tray ---
@@ -660,10 +700,20 @@ function createTray() {
     tray = new Tray(img);
   }
 
+  const showFromTray = () => {
+    if (!win || win.isDestroyed()) {
+      createWindow();
+      return;
+    }
+    win.show();
+    win.focus();
+    win.webContents.send('tray-wake');
+  };
+
   const contextMenu = Menu.buildFromTemplate([
     {
       label: '打开上班日历',
-      click: () => { win.show(); win.focus(); win.webContents.send('tray-wake'); }
+      click: showFromTray
     },
     { type: 'separator' },
     {
@@ -678,11 +728,7 @@ function createTray() {
   tray.setToolTip('上班日历');
   tray.setContextMenu(contextMenu);
 
-  tray.on('double-click', () => {
-    win.show();
-    win.focus();
-    win.webContents.send('tray-wake');
-  });
+  tray.on('double-click', showFromTray);
 }
 
 // --- Todo reminder notifications ---
@@ -694,76 +740,80 @@ function scheduleTodoReminders() {
   todoRemindTimers = [];
 
   const todos = store.todos || [];
-  const todosWithRemind = todos.filter(t => t.remind && !t.done);
+  const todosWithRemind = todos.filter(t => t && t.remind && !t.done && !t.deleted);
   if (todosWithRemind.length === 0) return;
 
   console.log('[Main] Scheduling todo reminders for', todosWithRemind.length, 'todos');
 
+  const formatLocalDate = (d) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const formatLocalHM = (d) =>
+    `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+
   function checkTodoReminders() {
     const now = new Date();
-    const hh = String(now.getHours()).padStart(2, '0');
-    const mm = String(now.getMinutes()).padStart(2, '0');
-    const currentTime = `${hh}:${mm}`;
-    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    const weekday = now.getDay();
+    const currentTime = formatLocalHM(now);
+    const todayStr = formatLocalDate(now);
+
+    // 检查今天与明天两个事件日，以正确支持「提前 1 天 (1440)」或跨午夜「提前 2 小时 (120)」
+    const candidateDates = [0, 1].map((offset) => {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
+      return { date: d, dateStr: formatLocalDate(d), weekday: d.getDay() };
+    });
 
     for (const todo of todosWithRemind) {
-      if (todo.done) continue;
+      if (todo.done || todo.deleted) continue;
 
-      // Determine if this todo applies today
-      let appliesToday = false;
-      if (todo.type === 'once') {
-        appliesToday = (todo.date === todayStr);
-      } else if (todo.type === 'weekly') {
-        appliesToday = (todo.weekdays || []).includes(weekday);
-      }
-      if (!appliesToday) continue;
-
-      // Calculate reminder time
-      let targetTime = todo.remindTime || '09:00';
+      const targetTime = todo.remindTime || '09:00';
       const [th, tm] = targetTime.split(':').map(Number);
-      let remindMinutes = th * 60 + tm;
-      if (todo.remind !== 'same') {
-        remindMinutes -= parseInt(todo.remind) || 0;
-      }
-      if (remindMinutes < 0) remindMinutes = 0;
-      const remindH = Math.floor(remindMinutes / 60);
-      const remindM = remindMinutes % 60;
-      const remindTimeStr = `${String(remindH).padStart(2, '0')}:${String(remindM).padStart(2, '0')}`;
+      if (Number.isNaN(th) || Number.isNaN(tm)) continue;
+      const offsetMin = todo.remind === 'same' ? 0 : (parseInt(todo.remind, 10) || 0);
 
-      if (remindTimeStr !== currentTime) continue;
+      for (const cand of candidateDates) {
+        let applies = false;
+        if (todo.type === 'once') {
+          applies = (todo.date === cand.dateStr);
+        } else if (todo.type === 'weekly') {
+          applies = (todo.weekdays || []).includes(cand.weekday) && !todo.weeklyDone?.[cand.dateStr];
+        }
+        if (!applies) continue;
 
-      // Check if already reminded (persist to store so it survives restart)
-      const remindedKey = `todo-reminded-${todo.id}-${todayStr}`;
-      if (!store._todoReminded) store._todoReminded = {};
-      if (store._todoReminded[remindedKey]) continue;
-      store._todoReminded[remindedKey] = Date.now();
-      // Clean up old keys (keep last 7 days), and persist to disk
-      const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
-      for (const key of Object.keys(store._todoReminded)) {
-        if (store._todoReminded[key] < cutoff) delete store._todoReminded[key];
-      }
-      // 持久化去重标记到文件，防止重启后重复提醒
-      saveStoreSilent();
+        const eventAt = new Date(cand.date.getFullYear(), cand.date.getMonth(), cand.date.getDate(), th, tm, 0, 0);
+        const fireAt = new Date(eventAt.getTime() - offsetMin * 60 * 1000);
+        if (formatLocalDate(fireAt) !== todayStr || formatLocalHM(fireAt) !== currentTime) continue;
 
-      const iconPath = path.join(__dirname, 'assets', 'icon.png');
-      const iconOpts = fs.existsSync(iconPath) ? { icon: iconPath } : {};
+        // 按事件日去重，避免跨天提醒与同日提醒互相冲突
+        const remindedKey = `todo-reminded-${todo.id}-${cand.dateStr}`;
+        if (!store._todoReminded) store._todoReminded = {};
+        if (store._todoReminded[remindedKey]) continue;
+        store._todoReminded[remindedKey] = Date.now();
+        // Clean up old keys (keep last 7 days), and persist to disk
+        const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+        for (const key of Object.keys(store._todoReminded)) {
+          if (store._todoReminded[key] < cutoff) delete store._todoReminded[key];
+        }
+        saveStoreSilent();
 
-      try {
-        const notification = new Notification({
-          title: '上班日历 · 待办提醒',
-          body: `📋 ${todo.text} (${targetTime})`,
-          ...iconOpts,
-          silent: false,
-          requireInteraction: true
-        });
-        notification.on('click', () => {
-          if (win) { win.show(); win.focus(); }
-        });
-        notification.show();
-        console.log('[Main] Todo notification shown:', todo.text, targetTime);
-      } catch (e) {
-        console.error('[Main] Todo notification error:', e.message);
+        const iconPath = path.join(__dirname, 'assets', 'icon.png');
+        const iconOpts = fs.existsSync(iconPath) ? { icon: iconPath } : {};
+        const dayHint = cand.dateStr !== todayStr ? '明天 ' : '';
+
+        try {
+          const notification = new Notification({
+            title: '上班日历 · 待办提醒',
+            body: `📋 ${todo.text} (${dayHint}${targetTime})`,
+            ...iconOpts,
+            silent: false,
+            requireInteraction: true
+          });
+          notification.on('click', () => {
+            if (win && !win.isDestroyed()) { win.show(); win.focus(); }
+          });
+          notification.show();
+          console.log('[Main] Todo notification shown:', todo.text, dayHint + targetTime);
+        } catch (e) {
+          console.error('[Main] Todo notification error:', e.message);
+        }
       }
     }
   }
@@ -789,7 +839,7 @@ app.whenReady().then(() => {
   scheduleTodoReminders();
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
+    if (!win || win.isDestroyed() || BrowserWindow.getAllWindows().length === 0) {
       createWindow();
     } else {
       win.show();

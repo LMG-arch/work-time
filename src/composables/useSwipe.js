@@ -22,6 +22,7 @@ export function useSwipe(target, options = {}) {
   const isV = direction === 'vertical' || direction === 'both'
 
   function down(e) {
+    if (active) return
     if (e.pointerType === 'mouse' && e.button !== 0) return
     active = true
     pid = e.pointerId
@@ -37,7 +38,7 @@ export function useSwipe(target, options = {}) {
   }
 
   function move(e) {
-    if (!active) return
+    if (!active || e.pointerId !== pid) return
     dx.value = e.clientX - startX
     dy.value = e.clientY - startY
     if (!axis.value) {
@@ -53,9 +54,11 @@ export function useSwipe(target, options = {}) {
   }
 
   function up(e) {
-    if (!active) return
+    if (!active || e.pointerId !== pid) return
     active = false
-    try { el.releasePointerCapture(pid) } catch (_) { /* noop */ }
+    const capturedPid = pid
+    pid = null
+    try { el.releasePointerCapture(capturedPid) } catch (_) { /* noop */ }
     const ex = e.clientX - startX
     const ey = e.clientY - startY
     const dt = Math.max(1, e.timeStamp - startT)
@@ -80,9 +83,14 @@ export function useSwipe(target, options = {}) {
     axis.value = null
   }
 
-  function cancel() {
-    if (!active) return
+  function cancel(e) {
+    if (!active || (e && e.pointerId !== pid)) return
     active = false
+    const capturedPid = pid
+    pid = null
+    if (el && capturedPid != null) {
+      try { el.releasePointerCapture(capturedPid) } catch (_) { /* noop */ }
+    }
     dx.value = 0
     dy.value = 0
     swiping.value = false
@@ -106,6 +114,12 @@ export function useSwipe(target, options = {}) {
     el.removeEventListener('pointerup', up)
     el.removeEventListener('pointercancel', cancel)
     el = null
+    active = false
+    pid = null
+    dx.value = 0
+    dy.value = 0
+    swiping.value = false
+    axis.value = null
   }
 
   watch(target, (n, o) => { if (o) unbind(); if (n) bind(n) }, { immediate: true })

@@ -7,8 +7,10 @@ let rafId = null
 let lastTime = 0
 let running = false
 
+const MAX_DT = 0.05 // 钳位单帧最大步长 50ms，避免后台恢复/卡顿/confirm 阻塞导致粒子瞬移
+
 function frame(now) {
-  const dt = lastTime ? (now - lastTime) / 1000 : 0
+  const dt = lastTime ? Math.min(MAX_DT, Math.max(0, (now - lastTime) / 1000)) : 0
   lastTime = now
   // 复制一份避免回调中增删 subscriber 导致迭代异常
   for (const cb of [...subscribers]) {
@@ -18,11 +20,18 @@ function frame(now) {
       console.error('[EffectLoop] subscriber error:', err)
     }
   }
-  rafId = requestAnimationFrame(frame)
+  // 仅在仍处于运行状态时续订下一帧，避免回调内 stop() 后被重新拉起
+  if (running && subscribers.size > 0) {
+    rafId = requestAnimationFrame(frame)
+  } else {
+    running = false
+    rafId = null
+  }
 }
 
 function start() {
   if (running) return
+  if (typeof document !== 'undefined' && document.hidden) return
   running = true
   lastTime = 0
   rafId = requestAnimationFrame(frame)

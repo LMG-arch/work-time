@@ -79,20 +79,24 @@ export function installTilt() {
     if (current) { clear(current); current = null }
   }
 
+  const onOut = (e) => {
+    if (current && (!e.relatedTarget || !current.contains(e.relatedTarget))) leave()
+  }
+
   document.addEventListener('pointermove', onMove, { passive: true })
   // 离开 tilt 元素（relatedTarget 不在其内部）时复位
-  document.addEventListener('pointerout', (e) => {
-    if (current && (!e.relatedTarget || !current.contains(e.relatedTarget))) leave()
-  }, { passive: true })
+  document.addEventListener('pointerout', onOut, { passive: true })
   window.addEventListener('blur', leave)
   // 滚动时元素位置偏移，立即复位避免错位
   window.addEventListener('scroll', leave, { passive: true, capture: true })
 
   return () => {
     document.removeEventListener('pointermove', onMove)
+    document.removeEventListener('pointerout', onOut)
     window.removeEventListener('blur', leave)
     window.removeEventListener('scroll', leave, true)
-    if (raf) cancelAnimationFrame(raf)
+    if (raf) { cancelAnimationFrame(raf); raf = 0 }
+    pending = null
     leave()
   }
 }
